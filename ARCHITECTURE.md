@@ -60,8 +60,8 @@ Enterprise Knowledge AI is a **local-first Windows desktop knowledge assistant**
 ### 2.3 Document Ingestion & Processing Pipeline (`services/`)
 1. **`file_scanner/`:** Walks authorized folders, computes SHA-256 file hashes, detects additions/updates/deletions, skips unsupported or oversized files cleanly.
 2. **`extraction/`:** Format-specific extractors (`PyMuPDF` for PDF + scanned page detection, `Tesseract OCR` via `pytesseract` for scanned PDFs/images, `python-docx`, `openpyxl`, `python-pptx`, `pandas`/CSV, UTF-8/fallback TXT). Original files are opened read-only and never modified.
-3. **`preprocessing/` & `chunking/`:** Text cleaning/normalization, section & page number tracking, token-aware chunking (`500–800` tokens target, `75–120` tokens overlap, configurable).
-4. **`embeddings/`:** Local CPU embedding generation (`BAAI/bge-small-en-v1.5`, 384-dim) with batching, dimension validation, and model version metadata.
+3. **`preprocessing/` & `chunking/`:** Text cleaning/normalization, section & page number tracking, token-aware chunking (`500–800` tokens target, `75–120` tokens overlap, configurable via `ModelConfig`/`Settings`, using `tiktoken` `cl100k_base`).
+4. **`embeddings/` & `repositories/chunks.py`:** Local CPU embedding generation (`BAAI/bge-small-en-v1.5`, 384-dim) with batching, dimension validation, model version metadata, and transactional storage of `document_chunks` (with PostgreSQL `tsvector`) + `embeddings` (`pgvector`), plus `/api/v1/documents/{id}/chunks` and `/api/v1/documents/{id}/reindex` for inspection and atomic re-indexing.
 
 ### 2.4 Hybrid Retrieval & RAG Orchestration (`services/retrieval/`, `reranking/`, `rag/`)
 1. **Keyword Search:** PostgreSQL `tsvector` / `ts_rank_cd` full-text search with GIN index over `document_chunks`.

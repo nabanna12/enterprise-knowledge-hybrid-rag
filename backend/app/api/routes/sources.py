@@ -10,6 +10,7 @@ from app.api.dependencies import DbSession, LocalAuthToken
 from app.core.exceptions import AppError, ConflictError, ResourceNotFoundError
 from app.core.security import resolve_authorized_path
 from app.models.organization import Organization
+from app.monitoring.watcher import get_watcher_manager
 from app.repositories.knowledge import KnowledgeSourceRepository
 from app.repositories.operations import AuditLogRepository, IngestionJobRepository
 from app.schemas.knowledge import (
@@ -96,6 +97,7 @@ def add_source(
         resource_id=str(source.id),
         details={"folder_path": source.folder_path},
     )
+    get_watcher_manager().refresh_watches(db)
     return _to_response(repo, source)
 
 
@@ -137,6 +139,7 @@ def update_source(
         resource_id=str(source.id),
         details=updates,
     )
+    get_watcher_manager().refresh_watches(db)
     return _to_response(repo, source)
 
 
@@ -157,6 +160,7 @@ def pause_source(
         resource_type="knowledge_source",
         resource_id=str(source.id),
     )
+    get_watcher_manager().refresh_watches(db)
     return _to_response(repo, source)
 
 
@@ -177,6 +181,7 @@ def resume_source(
         resource_type="knowledge_source",
         resource_id=str(source.id),
     )
+    get_watcher_manager().refresh_watches(db)
     return _to_response(repo, source)
 
 
@@ -194,6 +199,7 @@ def remove_source(
 
     folder_path = source.folder_path
     repo.delete(source)
+    get_watcher_manager().refresh_watches(db)
     AuditLogRepository(db).record(
         action="source.removed",
         resource_type="knowledge_source",
@@ -232,12 +238,21 @@ def scan_source(
     )
 
     if not payload.run_async:
-        run_source_scan_and_extraction(db, source.id, job.id)
+        run_source_scan_and_extraction(
+            db,
+            source.id,
+            job.id,
+            force_reindex=payload.force_reindex,
+        )
         db.expire_all()
         refreshed = job_repo.get_by_id(job.id)
         return IngestionJobResponse.model_validate(refreshed or job)
 
-    async_result = scan_and_extract_source.delay(str(source.id), str(job.id))
+    async_result = scan_and_extract_source.delay(
+        str(source.id),
+        str(job.id),
+        payload.force_reindex,
+    )
     job = job_repo.attach_task_id(job, async_result.id)
 
     if payload.wait_seconds > 0:

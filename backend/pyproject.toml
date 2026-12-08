@@ -28,6 +28,11 @@ dependencies = [
     "pandas==2.2.3",
     "pytesseract==0.3.13",
     "pillow==11.1.0",
+    # Phase 4: Preprocessing, Token-Aware Chunking & Local Embeddings
+    "tiktoken==0.8.0",
+    "sentence-transformers==3.3.1",
+    # Phase 8: Real-time File Monitoring
+    "watchdog==6.0.0",
 ]
 
 [project.optional-dependencies]

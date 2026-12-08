@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.database import SessionLocal, ensure_pgvector_extension, initialize_default_records
+from app.monitoring.watcher import get_watcher_manager
 
 settings = get_settings()
 configure_logging(settings.LOG_LEVEL)
@@ -35,6 +36,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
     yield
 
+    get_watcher_manager().stop()
     logger.info("Shutting down %s backend cleanly.", settings.APP_NAME)
 
 

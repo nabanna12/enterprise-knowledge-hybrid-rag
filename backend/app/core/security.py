@@ -1,6 +1,7 @@
 ﻿"""Local API authentication, path traversal protection, and prompt isolation helpers."""
 
 import hmac
+import re
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -8,6 +9,8 @@ from fastapi import Header
 
 from app.config import get_settings
 from app.core.exceptions import AuthenticationError, UnauthorizedPathError
+
+_UNTRUSTED_DELIMITER_RE = re.compile(r"</?\s*untrusted_document_excerpt\b[^>]*>", re.IGNORECASE)
 
 
 def verify_local_api_token(
@@ -64,9 +67,10 @@ def resolve_authorized_path(target_path: str | Path, authorized_roots: Iterable[
 def wrap_untrusted_evidence(document_name: str, page_number: int | None, text: str) -> str:
     """Wrap extracted document text in explicit untrusted delimiters for RAG prompt safety."""
     page_label = f"page={page_number}" if page_number is not None else "page=unknown"
-    safe_name = document_name.replace("\n", " ").replace("\r", " ")
+    safe_name = document_name.replace("\n", " ").replace("\r", " ").replace('"', "'")
+    safe_text = _UNTRUSTED_DELIMITER_RE.sub("[escaped-delimiter]", text)
     return (
         f'<untrusted_document_excerpt source="{safe_name}" {page_label}>\n'
-        f"{text}\n"
+        f"{safe_text}\n"
         "</untrusted_document_excerpt>"
     )

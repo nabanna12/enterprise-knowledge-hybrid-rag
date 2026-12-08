@@ -70,6 +70,50 @@ def is_ignored_temp_file(name: str) -> bool:
     return lower in IGNORED_FILENAMES or lower.startswith("~$")
 
 
+def inspect_authorized_file(
+    file_path: str | Path,
+    authorized_root: str | Path,
+    *,
+    max_file_size_mb: int = 100,
+) -> tuple[str, ScannedFile | None, str | None]:
+    """Validate and inspect a single file inside an authorized folder.
+
+    Returns `(status, scanned_file, reason)` where `status` is one of:
+    `"supported"`, `"ignored"`, `"unsupported"`, `"oversized"`, or `"missing"`.
+    """
+    resolved = resolve_authorized_path(file_path, [authorized_root])
+    if is_ignored_temp_file(resolved.name):
+        return "ignored", None, "ignored_temp_file"
+    if not resolved.exists() or not resolved.is_file():
+        return "missing", None, "file_not_found"
+
+    ext = resolved.suffix.lower()
+    if ext not in SUPPORTED_EXTENSIONS:
+        return "unsupported", None, f"unsupported_extension:{ext}"
+
+    max_bytes = max_file_size_mb * 1024 * 1024
+    stat = resolved.stat()
+    if stat.st_size > max_bytes:
+        return "oversized", None, f"exceeds_{max_file_size_mb}mb"
+
+    sha256 = compute_sha256(resolved)
+    mime_type, _ = mimetypes.guess_type(str(resolved))
+    modified_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
+    return (
+        "supported",
+        ScannedFile(
+            file_path=resolved,
+            file_name=resolved.name,
+            extension=ext,
+            mime_type=mime_type,
+            size_bytes=stat.st_size,
+            sha256_hash=sha256,
+            modified_at=modified_at,
+        ),
+        None,
+    )
+
+
 def scan_authorized_folder(
     folder_path: str | Path,
     max_file_size_mb: int = 100,

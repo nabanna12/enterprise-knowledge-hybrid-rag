@@ -5,22 +5,23 @@
 **Last Updated:** 2026-12-08  
 
 ## Current Phase
-- **Phase 3: Local file scanning and document extraction** — **Completed & Verified (Awaiting User Approval to start Phase 4)**
+- **Phase 11: Windows Packaging & Installer Build** — **Built & Packaged (Pending Installed Windows Acceptance Verification)**
 
 ## Completed Phases
 - **Phase 1:** Environment inspection, fresh project initialization, architecture, and base docs.
 - **Phase 2:** Python 3.12 `.venv`, isolated Docker Compose (`entka-postgres` on `127.0.0.1:15432`, `entka-redis` on `127.0.0.1:6380`), 12 SQLAlchemy models, Alembic initial migration (`7310a03a59df`), FastAPI health/system routes, and Windows Celery `--pool=solo` worker roundtrip.
 - **Phase 3:** Tesseract OCR `5.4.0` installation, authorized folder scanner with SHA-256 hashing & path traversal guards, multi-format read-only extractors (PDF + scanned PDF OCR, DOCX, TXT/MD, CSV, XLSX, PPTX, Image OCR), edge-case handling (empty, corrupted, password-protected, oversized, unsupported), `/api/v1/sources` & `/api/v1/documents` endpoints, and live async Celery extraction.
+- **Phase 4:** Text cleaning/normalization (`clean_text`, `clean_extracted_pages`), token-aware chunking (`tiktoken` `cl100k_base`, configurable chunk size & overlap with page/section tracking), CPU-only local embeddings (`torch==2.5.1+cpu`, `sentence-transformers==3.3.1`, `BAAI/bge-small-en-v1.5`, 384-dim), transactional `ChunkEmbeddingRepository` (`document_chunks` + `tsvector` + `pgvector` `embeddings`), unified ingestion orchestration (`run_source_ingestion`, `reindex_single_document`), and `/api/v1/documents/{id}/chunks` & `/api/v1/documents/{id}/reindex` endpoints.
+- **Phase 5:** PostgreSQL `tsvector` (`websearch_to_tsquery` + `ts_rank_cd`) keyword search, `pgvector` cosine semantic search, metadata/folder/extension/date filtering, Reciprocal Rank Fusion (`k=60`), local CPU `CrossEncoder` reranking (`cross-encoder/ms-marco-MiniLM-L-6-v2`), `POST /api/v1/search` & `GET /api/v1/search` endpoints, and Phase 5 unit + live integration tests.
+- **Phase 6:** Abstract AI provider contract (`BaseAIProvider`), local `OllamaProvider` (`http://127.0.0.1:11434`, `llama3.2:latest`), sandwich-defended RAG prompt isolation (`build_rag_messages` + `wrap_untrusted_evidence` delimiter-breakout escaping), calibrated insufficient-evidence refusal (`assess_evidence_sufficiency`), end-to-end grounded RAG pipeline (`ask_knowledge_base`), `ConversationRepository` & `/api/v1/chat` + `/api/v1/conversations` endpoints, and Phase 6 unit + live Ollama integration tests.
+- **Phase 7:** `OpenAIProvider` with strict consent & backend-only API key guards, `AIProviderRouter` (`local_only`, `cloud_only`, `hybrid` with local-first primary + consented cloud fallback), `CloudConsentError` (`403`), `ModelConfigRepository` & `/api/v1/settings` + `/api/v1/settings/providers/health` endpoints, `ModelConfig`-aware `/api/v1/health/detailed`, `provider_preference` RAG routing + audit logging, and Phase 7 unit, mocked OpenAI (`httpx.MockTransport`), and live integration tests.
+- **Phase 8:** `watchdog==6.0.0` folder monitoring (`FolderWatcherManager`, `AuthorizedSourceEventHandler`), thread-safe `DebouncedEventQueue` with burst coalescing and clean shutdown synchronization, incremental single-file sync/removal & SHA-256 reconciliation (`sync_authorized_file`, `remove_authorized_file`, `reconcile_all_sources`), Celery incremental tasks, `/api/v1/monitoring/*` endpoints, and Phase 8 unit + live Watchdog integration tests.
+- **Phase 9:** Tauri 2 Rust desktop shell (`desktop/src-tauri/` with `tauri-plugin-dialog`, capabilities, CSP, icons, and native `open_local_file_in_os` / `reveal_in_explorer` / `get_local_runtime_config` / `check_backend_tcp_health` commands), React 19 + TypeScript + Tailwind CSS UI (`Welcome`, `Dashboard`, `Sources`, `Documents`, `Preview`, `Search`, `Chat`, `History`, `Settings`), dark/light theme, `ErrorBoundary`, `CitationDrawer`, typed `EnterpriseApiClient`, and Vitest + Vite + Cargo checks.
+- **Phase 10:** Comprehensive security audit (`test_phase10_security.py`, all 33 protected `/api/v1/*` endpoints verified `401` without valid token, CORS origin boundary, path traversal & secret redaction, prompt-injection & delimiter-breakout hardening), performance benchmarks (`test_phase10_performance.py` 10-doc ingestion + keyword/semantic/hybrid latency budgets), live Uvicorn + Celery `--pool=solo` + multi-format E2E (`test_phase10_e2e.py`), and unmocked React UI-to-live-Uvicorn E2E (`desktop/src/test/live_e2e.test.tsx`).
+- **Phase 11:** Windows one-click launcher & lifecycle scripts (`infrastructure/scripts/start-enterprise-knowledge-ai.ps1`, `stop-enterprise-knowledge-ai.ps1`, `EnterpriseKnowledgeAI.cmd`), Tauri `start_local_backend` sidecar management & exit cleanup (`desktop/src-tauri/src/lib.rs`), compiled Windows release executable (`enterprise-knowledge-ai-desktop.exe`, `9,751,552` bytes) and NSIS setup installer (`Enterprise Knowledge AI_0.1.0_x64-setup.exe`, `2,143,687` bytes), live launcher roundtrip verification, and finalized documentation.
 
 ## Remaining Work
-- Phase 4: Text preprocessing, token-aware chunking (`500–800` tokens, `75–120` overlap), and local embeddings (`BAAI/bge-small-en-v1.5`, 384-dim) stored in `pgvector`.
-- Phase 5: PostgreSQL FTS keyword retrieval, `pgvector` semantic retrieval, RRF, and cross-encoder reranking.
-- Phase 6: RAG pipeline, citations, conversation persistence, and insufficient-evidence detection.
-- Phase 7: Ollama, OpenAI, and hybrid AI provider integration.
-- Phase 8: Watchdog file monitoring and incremental indexing.
-- Phase 9: Tauri 2 + React + TypeScript + Tailwind CSS desktop application.
-- Phase 10: Integration, security, performance, and end-to-end testing.
-- Phase 11: Windows packaging, installer build, clean-environment test, and final documentation.
+- Task 3–5 Manual Acceptance: Run `Enterprise Knowledge AI_0.1.0_x64-setup.exe`, verify installation/Start Menu/launch/uninstall, and complete the 15 installed-application acceptance checks before marking the project fully complete.
 
 ## Known Issues / Notes
 - Existing unrelated Docker containers (`eka-postgres`, `eka-redis`, `enterprise-rag-postgres`) remain untouched on `5432`/`6379`; this project runs isolated on `15432`/`6380`.

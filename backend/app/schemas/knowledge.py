@@ -44,10 +44,11 @@ class KnowledgeSourceResponse(BaseModel):
 
 
 class ScanTriggerRequest(BaseModel):
-    """Options for triggering folder scan and extraction."""
+    """Options for triggering folder scan, extraction, chunking, and embedding."""
 
     run_async: bool = True
-    wait_seconds: float = Field(default=0.0, ge=0.0, le=60.0)
+    wait_seconds: float = Field(default=0.0, ge=0.0, le=120.0)
+    force_reindex: bool = False
 
 
 class DocumentResponse(BaseModel):
@@ -106,3 +107,29 @@ class DocumentPreviewResponse(BaseModel):
     ocr_used: bool
     warnings: list[str]
     pages: list[DocumentPagePreview]
+
+
+class DocumentChunkResponse(BaseModel):
+    """Serialized document chunk with embedding status metadata."""
+
+    id: uuid.UUID
+    document_id: uuid.UUID
+    chunk_index: int
+    content: str
+    token_count: int
+    page_number: int | None
+    section_heading: str | None
+    chunk_metadata: dict[str, Any]
+    has_embedding: bool
+    embedding_model: str | None = None
+    embedding_dimension: int | None = None
+    created_at: datetime
+
+
+class DocumentReindexResponse(BaseModel):
+    """Result summary for single-document re-indexing."""
+
+    document_id: str
+    extraction_status: str
+    chunks_created: int
+    embedding_model: str

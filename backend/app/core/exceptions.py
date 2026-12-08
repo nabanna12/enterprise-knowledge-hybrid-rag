@@ -46,6 +46,20 @@ class ConflictError(AppError):
     code = "conflict"
 
 
+class ProviderUnavailableError(AppError):
+    """Raised when a required AI provider or backend service is unavailable."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "provider_unavailable"
+
+
+class CloudConsentError(AppError):
+    """Raised when cloud AI inference is requested without explicit user consent."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    code = "cloud_consent_required"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach consistent JSON exception handlers to the FastAPI app."""
 

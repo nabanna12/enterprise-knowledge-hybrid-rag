@@ -7,7 +7,9 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.operations import AuditLog, IngestionJob
+from app.config import get_settings
+from app.models.operations import AuditLog, IngestionJob, ModelConfig
+from app.models.organization import Organization
 
 
 class IngestionJobRepository:
@@ -109,3 +111,59 @@ class AuditLogRepository:
         self.db.commit()
         self.db.refresh(entry)
         return entry
+
+
+class ModelConfigRepository:
+    """Data access helpers for active AI provider and chunking configuration."""
+
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def get_active(self) -> ModelConfig | None:
+        return self.db.execute(
+            select(ModelConfig)
+            .where(ModelConfig.is_active.is_(True))
+            .order_by(ModelConfig.updated_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+
+    def get_or_create_active(self) -> ModelConfig:
+        existing = self.get_active()
+        if existing is not None:
+            return existing
+
+        settings = get_settings()
+        org = self.db.execute(
+            select(Organization).where(Organization.slug == "local-workspace")
+        ).scalar_one_or_none()
+        if org is None:
+            org = Organization(name="Local Workspace", slug="local-workspace")
+            self.db.add(org)
+            self.db.flush()
+
+        cfg = ModelConfig(
+            organization_id=org.id,
+            name="Default Local Profile",
+            ai_mode=settings.AI_MODE,
+            embedding_model=settings.EMBEDDING_MODEL_NAME,
+            embedding_dimension=settings.EMBEDDING_DIMENSION,
+            reranker_model=settings.RERANKER_MODEL_NAME,
+            local_llm_model=settings.OLLAMA_MODEL,
+            cloud_llm_model=settings.OPENAI_MODEL,
+            cloud_consent_granted=settings.OPENAI_CONSENT_GRANTED,
+            chunk_size_tokens=settings.CHUNK_SIZE_TOKENS,
+            chunk_overlap_tokens=settings.CHUNK_OVERLAP_TOKENS,
+            is_active=True,
+        )
+        self.db.add(cfg)
+        self.db.commit()
+        self.db.refresh(cfg)
+        return cfg
+
+    def update(self, cfg: ModelConfig, **fields: Any) -> ModelConfig:
+        for key, value in fields.items():
+            if value is not None and hasattr(cfg, key):
+                setattr(cfg, key, value)
+        self.db.commit()
+        self.db.refresh(cfg)
+        return cfg

@@ -7,15 +7,19 @@ from fastapi import APIRouter, Query, status
 from app.api.dependencies import AppSettings, DbSession, LocalAuthToken
 from app.core.exceptions import ResourceNotFoundError
 from app.core.security import resolve_authorized_path
+from app.repositories.chunks import ChunkEmbeddingRepository
 from app.repositories.knowledge import DocumentRepository, KnowledgeSourceRepository
 from app.repositories.operations import AuditLogRepository
 from app.schemas.knowledge import (
+    DocumentChunkResponse,
     DocumentListResponse,
     DocumentPagePreview,
     DocumentPreviewResponse,
+    DocumentReindexResponse,
     DocumentResponse,
 )
 from app.services.extraction.extractors import extract_document
+from app.services.orchestration.ingestion import reindex_single_document
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
@@ -130,3 +134,48 @@ def delete_document(
         resource_id=str(document_id),
         details={"file_path": file_path},
     )
+
+
+@router.get("/{document_id}/chunks", response_model=list[DocumentChunkResponse])
+def list_document_chunks(
+    document_id: uuid.UUID,
+    db: DbSession,
+    _: LocalAuthToken,
+) -> list[DocumentChunkResponse]:
+    """List chunks and pgvector embedding metadata for an indexed document."""
+    doc = DocumentRepository(db).get_by_id(document_id)
+    if doc is None:
+        raise ResourceNotFoundError(f"Document '{document_id}' was not found.")
+
+    chunks = ChunkEmbeddingRepository(db).list_chunks_for_document(document_id)
+    return [
+        DocumentChunkResponse(
+            id=c.id,
+            document_id=c.document_id,
+            chunk_index=c.chunk_index,
+            content=c.content,
+            token_count=c.token_count,
+            page_number=c.page_number,
+            section_heading=c.section_heading,
+            chunk_metadata=c.chunk_metadata,
+            has_embedding=c.embedding is not None,
+            embedding_model=c.embedding.model_name if c.embedding else None,
+            embedding_dimension=c.embedding.dimension if c.embedding else None,
+            created_at=c.created_at,
+        )
+        for c in chunks
+    ]
+
+
+@router.post("/{document_id}/reindex", response_model=DocumentReindexResponse)
+def reindex_document(
+    document_id: uuid.UUID,
+    db: DbSession,
+    _: LocalAuthToken,
+) -> DocumentReindexResponse:
+    """Re-extract, re-chunk, and re-embed a single document, replacing stale vectors."""
+    doc = DocumentRepository(db).get_by_id(document_id)
+    if doc is None:
+        raise ResourceNotFoundError(f"Document '{document_id}' was not found.")
+    result = reindex_single_document(db, document_id)
+    return DocumentReindexResponse(**result)

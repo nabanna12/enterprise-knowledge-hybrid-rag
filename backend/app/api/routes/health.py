@@ -3,8 +3,9 @@
 from fastapi import APIRouter, Response, status
 import redis
 
-from app.api.dependencies import AppSettings, LocalAuthToken
+from app.api.dependencies import AppSettings, DbSession, LocalAuthToken
 from app.database import check_database_health
+from app.repositories.operations import ModelConfigRepository
 from app.schemas.health import ComponentStatus, DetailedHealthResponse, HealthResponse
 
 router = APIRouter(prefix="/health", tags=["Health"])
@@ -62,6 +63,7 @@ def get_health(response: Response, settings: AppSettings) -> HealthResponse:
 @router.get("/detailed", response_model=DetailedHealthResponse)
 def get_detailed_health(
     response: Response,
+    db: DbSession,
     settings: AppSettings,
     _: LocalAuthToken,
 ) -> DetailedHealthResponse:
@@ -70,14 +72,25 @@ def get_detailed_health(
     if not all_healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
+    active_cfg = ModelConfigRepository(db).get_active()
     return DetailedHealthResponse(
         status="ok" if all_healthy else "degraded",
         app_name=settings.APP_NAME,
         environment=settings.APP_ENV,
         components=components,
-        ai_mode=settings.AI_MODE,
-        embedding_model=settings.EMBEDDING_MODEL_NAME,
-        embedding_dimension=settings.EMBEDDING_DIMENSION,
-        openai_consent_granted=settings.OPENAI_CONSENT_GRANTED,
+        ai_mode=active_cfg.ai_mode if active_cfg is not None else settings.AI_MODE,
+        embedding_model=(
+            active_cfg.embedding_model if active_cfg is not None else settings.EMBEDDING_MODEL_NAME
+        ),
+        embedding_dimension=(
+            active_cfg.embedding_dimension
+            if active_cfg is not None
+            else settings.EMBEDDING_DIMENSION
+        ),
+        openai_consent_granted=(
+            active_cfg.cloud_consent_granted
+            if active_cfg is not None
+            else settings.OPENAI_CONSENT_GRANTED
+        ),
         openai_key_configured=bool(settings.OPENAI_API_KEY.strip()),
     )

@@ -7,6 +7,11 @@ import uuid
 
 from app.database import SessionLocal
 from app.repositories.operations import AuditLogRepository, IngestionJobRepository
+from app.services.orchestration.ingestion import (
+    reconcile_all_sources,
+    remove_authorized_file,
+    sync_authorized_file,
+)
 from app.services.orchestration.ingestion_phase3 import run_source_scan_and_extraction
 from app.workers.celery_app import celery_app
 
@@ -45,14 +50,68 @@ def ping_worker(job_id: str, message: str = "ping") -> dict[str, str]:
 
 
 @celery_app.task(name="app.workers.tasks.scan_and_extract_source")
-def scan_and_extract_source(source_id: str, job_id: str) -> dict[str, Any]:
-    """Scan an authorized folder and run document extraction in the Celery worker."""
+def scan_and_extract_source(
+    source_id: str,
+    job_id: str,
+    force_reindex: bool = False,
+) -> dict[str, Any]:
+    """Scan an authorized folder and run extraction, chunking, and embedding in Celery."""
     db = SessionLocal()
     try:
         return run_source_scan_and_extraction(
             db,
             source_id=uuid.UUID(source_id),
             job_id=uuid.UUID(job_id),
+            force_reindex=force_reindex,
         )
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.tasks.sync_authorized_file")
+def sync_authorized_file_task(
+    source_id: str,
+    file_path: str,
+    force_reindex: bool = False,
+) -> dict[str, Any]:
+    """Incrementally extract, chunk, and embed a single modified/created file."""
+    db = SessionLocal()
+    try:
+        return sync_authorized_file(
+            db,
+            uuid.UUID(source_id),
+            file_path,
+            force_reindex=force_reindex,
+        )
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.tasks.remove_authorized_file")
+def remove_authorized_file_task(source_id: str, file_path: str) -> dict[str, Any]:
+    """Remove a deleted authorized file and cascade-clean chunks/embeddings."""
+    db = SessionLocal()
+    try:
+        return remove_authorized_file(db, uuid.UUID(source_id), file_path)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.workers.tasks.reconcile_sources")
+def reconcile_sources_task(job_id: str | None = None) -> dict[str, Any]:
+    """Reconcile all enabled auto-sync sources via SHA-256 hash and deletion checks."""
+    db = SessionLocal()
+    parsed_job_id = uuid.UUID(job_id) if job_id else None
+    try:
+        if parsed_job_id is not None:
+            IngestionJobRepository(db).mark_running(parsed_job_id)
+        summary = reconcile_all_sources(db)
+        if parsed_job_id is not None:
+            IngestionJobRepository(db).mark_completed(parsed_job_id, result_summary=summary)
+        return summary
+    except Exception as exc:
+        if parsed_job_id is not None:
+            IngestionJobRepository(db).mark_failed(parsed_job_id, str(exc))
+        raise
     finally:
         db.close()

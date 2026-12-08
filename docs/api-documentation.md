@@ -41,12 +41,48 @@
 - `GET /api/v1/documents` — Browse & filter indexed documents (`source_id`, `extension`, `extraction_status`, `q`, `limit`, `offset`).
 - `GET /api/v1/documents/{document_id}` — Get document metadata & extraction status.
 - `GET /api/v1/documents/{document_id}/preview` — Read-only page-by-page preview (`max_pages` query param).
+- `GET /api/v1/documents/{document_id}/chunks` — List indexed chunks and `pgvector` embedding metadata (Phase 4).
+- `POST /api/v1/documents/{document_id}/reindex` — Re-extract, re-chunk, and re-embed a single document atomically (Phase 4).
 - `DELETE /api/v1/documents/{document_id}` — Remove document from index without modifying file on disk.
 
 ---
 
-## Upcoming Endpoints (Phases 4–8)
+## Implemented Endpoints (Phase 5)
 
-- `/api/v1/search` — Keyword, semantic, and hybrid RRF + cross-encoder search (Phase 5).
-- `/api/v1/chat` & `/api/v1/conversations` — RAG Q&A and conversation history (Phase 6).
-- `/api/v1/settings` — AI mode, model selection, and privacy consent controls (Phase 7).
+### Search (`/api/v1/search`)
+- `POST /api/v1/search` — Execute `keyword`, `semantic`, or `hybrid` (RRF + `CrossEncoder` reranking) retrieval with optional `source_ids`, `file_extensions`, `date_from`, and `date_to` filters.
+- `GET /api/v1/search` — Query-parameter convenience endpoint (`q`, `mode`, `top_k`, `use_reranker`, `source_id`, `extension`).
+
+---
+
+## Implemented Endpoints (Phase 6)
+
+### RAG Chat (`/api/v1/chat`)
+- `POST /api/v1/chat` — Execute grounded hybrid RAG (`hybrid`, `keyword`, or `semantic`) with prompt-injection isolation (`<untrusted_document_excerpt>`), evidence-sufficiency refusal (`grounding_guard`), local Ollama generation (`BaseAIProvider`), inline `[1]`/`[2]` source citations, and conversation persistence.
+
+### Conversations (`/api/v1/conversations`)
+- `GET /api/v1/conversations` — List persisted RAG conversations ordered by most recently updated.
+- `POST /api/v1/conversations` — Create a new conversation session.
+- `GET /api/v1/conversations/{conversation_id}` — Get conversation detail with chronological messages and attached citations.
+- `PATCH /api/v1/conversations/{conversation_id}` — Rename a conversation.
+- `DELETE /api/v1/conversations/{conversation_id}` — Delete a conversation and cascade-remove its messages and citations.
+
+---
+
+## Implemented Endpoints (Phase 7)
+
+### AI Settings & Provider Health (`/api/v1/settings`)
+- `GET /api/v1/settings` — Return active `ai_mode` (`local_only`, `cloud_only`, `hybrid`), `local_llm_model`, `cloud_llm_model`, `cloud_consent_granted`, `openai_key_configured` boolean (never exposes raw API keys), chunking settings, and live provider health.
+- `PATCH /api/v1/settings` — Update AI mode, models, chunking settings, or cloud consent (rejects `cloud_only` without explicit consent + configured `OPENAI_API_KEY` and records `AuditLog` events).
+- `GET /api/v1/settings/providers/health` — Live Ollama health + local model list and OpenAI configuration status.
+
+---
+
+## Implemented Endpoints (Phase 8)
+
+### File Monitoring & Reconciliation (`/api/v1/monitoring`)
+- `GET /api/v1/monitoring/status` — Return Watchdog monitor running state, watched folders, debounce window, pending event count, and dispatched event counters.
+- `POST /api/v1/monitoring/start` — Start the Watchdog observer and watch all enabled, unpaused `auto_sync` knowledge sources.
+- `POST /api/v1/monitoring/stop` — Stop the Watchdog observer and cancel pending debounced events.
+- `POST /api/v1/monitoring/refresh` — Synchronize Watchdog folder watches with current `knowledge_sources` state.
+- `POST /api/v1/monitoring/reconcile` — Run or queue SHA-256 hash & deletion reconciliation across all enabled `auto_sync` sources.
