@@ -1,6 +1,6 @@
 # Database Design
 
-**Status:** Planned in Phase 1 — Implemented with SQLAlchemy + Alembic migrations in Phase 2.
+**Status:** Implemented in Phase 2 via SQLAlchemy 2.0 (`backend/app/models/`) and Alembic migration `7310a03a59df_initial_schema.py`.
 
 ## Planned Core Entities (PostgreSQL 16 + `pgvector`)
 

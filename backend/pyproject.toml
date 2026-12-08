@@ -6,16 +6,40 @@ build-backend = "setuptools.build_meta"
 name = "enterprise-knowledge-ai-backend"
 version = "0.1.0"
 description = "Backend API, hybrid RAG pipeline, and background worker for Enterprise Knowledge AI"
-readme = "../README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "fastapi==0.115.6",
+    "uvicorn[standard]==0.34.0",
+    "sqlalchemy==2.0.36",
+    "alembic==1.14.0",
+    "psycopg[binary]==3.2.3",
+    "pgvector==0.3.6",
+    "pydantic==2.10.4",
+    "pydantic-settings==2.7.0",
+    "redis==5.2.1",
+    "kombu==5.4.2",
+    "celery[redis]==5.4.0",
+    "python-dotenv==1.0.1",
+]
 
-# Dependencies will be pinned and installed incrementally per phase:
-# Phase 2: fastapi, uvicorn, sqlalchemy, alembic, psycopg[binary], pgvector, pydantic-settings, redis, celery, httpx, pytest
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.4",
+    "httpx==0.28.1",
+    "pytest-asyncio==0.25.0",
+]
+
+# Upcoming phase dependencies (to be added in respective phases):
 # Phase 3: pymupdf, python-docx, openpyxl, python-pptx, pandas, pytesseract, pillow
 # Phase 4: sentence-transformers, tiktoken, torch (CPU)
 # Phase 8: watchdog
 
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

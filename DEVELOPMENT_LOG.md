@@ -24,3 +24,29 @@
 - Python 3.12 stub import verification -> Exit 0 (`Backend stub imports OK`).
 - `desktop/package.json` JSON validation -> Passed.
 - `git init -b main` & initial Phase 1 commit -> Executed and verified.
+
+---
+
+## 2026-12-08 — Phase 2: FastAPI Backend, PostgreSQL/pgvector, Redis, Celery & Alembic
+
+### Actions Performed
+1. Created isolated Python `3.12.10` virtual environment at `backend/.venv`.
+2. Isolated Docker Compose (`infrastructure/docker/docker-compose.yml`) using dedicated container names `entka-postgres` (`127.0.0.1:15432->5432`) and `entka-redis` (`127.0.0.1:6380->6379`) with memory limits (`768m` / `320m`) and dedicated volumes (`entka_postgres_data`, `entka_redis_data`) to avoid colliding with pre-existing containers on `5432`/`6379` (and avoided Windows reserved port `5433`).
+3. Generated `backend/.env` with randomized local credentials (untracked by Git).
+4. Implemented core backend modules:
+   - `backend/app/config.py`, `backend/app/core/logging.py`, `backend/app/core/exceptions.py`, `backend/app/core/security.py`, `backend/app/database.py`
+   - All 12 SQLAlchemy 2.0 ORM models in `backend/app/models/` (`organization.py`, `knowledge.py`, `chat.py`, `operations.py`) with `vector(384)` HNSW cosine index, `tsvector` GIN index, dimension CHECK constraint (`dimension = 384`), and explicit cascade rules.
+   - `backend/app/schemas/` (`health.py`, `system.py`), `backend/app/repositories/operations.py`
+   - `backend/app/workers/` (`celery_app.py`, `tasks.py`) configured for Windows `--pool=solo` execution.
+   - `backend/app/api/dependencies.py`, `backend/app/api/routes/health.py`, `backend/app/api/routes/system.py`, `backend/app/main.py`.
+5. Configured Alembic (`backend/migrations/env.py`, `script.py.mako`), generated initial migration `7310a03a59df_initial_schema.py`, added `CREATE EXTENSION IF NOT EXISTS vector`, and applied `alembic upgrade head`.
+6. Created unit tests (`backend/tests/test_unit_security.py`) and live integration tests (`backend/tests/test_integration_phase2.py`).
+
+### Dependencies Added (`backend/pyproject.toml`)
+- `fastapi==0.115.6`, `uvicorn[standard]==0.34.0`, `sqlalchemy==2.0.36`, `alembic==1.14.0`, `psycopg[binary]==3.2.3`, `pgvector==0.3.6`, `pydantic==2.10.4`, `pydantic-settings==2.7.0`, `redis==5.2.1`, `kombu==5.4.2`, `celery[redis]==5.4.0`, `python-dotenv==1.0.1`.
+- Dev/Test: `pytest==8.3.4`, `httpx==0.28.1`, `pytest-asyncio==0.25.0`.
+
+### Commands Executed & Results
+- `alembic upgrade head` -> `7310a03a59df (head)` applied cleanly.
+- `pytest -v` -> **11 passed** (6 unit tests, 5 live integration tests).
+- Live Uvicorn (`127.0.0.1:18000`) + Celery (`--pool=solo`) roundtrip test (`POST /api/v1/system/worker-ping` + `GET /api/v1/system/jobs/{id}`) -> **PASSED** (`status: completed`, `pong` in `0.188s`).

@@ -1,20 +1,22 @@
-# Infrastructure Docker Compose template for local development (activated in Phase 2)
-# Provides PostgreSQL with pgvector extension and Redis for background task queuing.
-# Memory limits are tuned for an 8 GB RAM Windows host.
+# Infrastructure Docker Compose for local development
+# Provides a completely isolated PostgreSQL 16 (pgvector) and Redis 7 stack.
+# Uses ports 15432/6380 and dedicated entka-* container/volume names to avoid
+# colliding with any existing local Postgres/Redis instances on 5432/6379.
 
 services:
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: eka-postgres
+    container_name: entka-postgres
     restart: unless-stopped
+    mem_limit: 768m
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-enterprise_knowledge_ai}
       POSTGRES_USER: ${POSTGRES_USER:-eka_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-postgres-password}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:15432:5432"
     volumes:
-      - eka_postgres_data:/var/lib/postgresql/data
+      - entka_postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-eka_user} -d ${POSTGRES_DB:-enterprise_knowledge_ai}"]
       interval: 10s
@@ -23,13 +25,14 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: eka-redis
+    container_name: entka-redis
     restart: unless-stopped
+    mem_limit: 320m
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:6380:6379"
     volumes:
-      - eka_redis_data:/data
+      - entka_redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -37,5 +40,5 @@ services:
       retries: 5
 
 volumes:
-  eka_postgres_data:
-  eka_redis_data:
+  entka_postgres_data:
+  entka_redis_data:
