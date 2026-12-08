@@ -20,6 +20,14 @@ dependencies = [
     "kombu==5.4.2",
     "celery[redis]==5.4.0",
     "python-dotenv==1.0.1",
+    # Phase 3: Document Extraction & OCR
+    "pymupdf==1.25.1",
+    "python-docx==1.1.2",
+    "openpyxl==3.1.5",
+    "python-pptx==1.0.2",
+    "pandas==2.2.3",
+    "pytesseract==0.3.13",
+    "pillow==11.1.0",
 ]
 
 [project.optional-dependencies]

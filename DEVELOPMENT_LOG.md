@@ -50,3 +50,19 @@
 - `alembic upgrade head` -> `7310a03a59df (head)` applied cleanly.
 - `pytest -v` -> **11 passed** (6 unit tests, 5 live integration tests).
 - Live Uvicorn (`127.0.0.1:18000`) + Celery (`--pool=solo`) roundtrip test (`POST /api/v1/system/worker-ping` + `GET /api/v1/system/jobs/{id}`) -> **PASSED** (`status: completed`, `pong` in `0.188s`).
+
+---
+
+## 2026-12-08 — Phase 3: Local File Scanning & Document Extraction
+
+### Actions Performed
+1. Installed **Tesseract OCR** (`UB-Mannheim.TesseractOCR 5.4.0.20240606`) via `winget`.
+2. Installed and pinned Phase 3 dependencies in `backend/pyproject.toml` (`pymupdf==1.25.1`, `python-docx==1.1.2`, `openpyxl==3.1.5`, `python-pptx==1.0.2`, `pandas==2.2.3`, `pytesseract==0.3.13`, `pillow==11.1.0`).
+3. Implemented `backend/app/services/file_scanner/scanner.py` (authorized folder walk, symlink/traversal safety, Office temp-file filtering, streamed SHA-256 hashing).
+4. Implemented `backend/app/services/extraction/` (`models.py`, `ocr.py`, `extractors.py`) supporting PDF (with scanned-page OCR fallback), DOCX (ordered paragraphs, headings, tables), TXT/MD (encoding fallback & binary null guard), CSV, XLSX (read-only per sheet), PPTX (slides, titles, tables, speaker notes), and image OCR, plus empty/corrupted/password-protected/oversized handling without modifying original files.
+5. Implemented `backend/app/schemas/knowledge.py`, `backend/app/repositories/knowledge.py`, `backend/app/services/orchestration/ingestion_phase3.py`, `scan_and_extract_source` Celery task, and FastAPI endpoints `/api/v1/sources` & `/api/v1/documents`.
+6. Added Phase 3 unit tests (`backend/tests/test_unit_phase3_extraction.py`) and live integration tests (`backend/tests/test_integration_phase3.py`).
+
+### Commands Executed & Results
+- `pytest -v` -> **18 passed** (12 unit tests + 6 live integration tests).
+- Live Uvicorn (`127.0.0.1:18001`) + Celery (`--pool=solo`) async scan (`POST /api/v1/sources/{id}/scan`) + document preview -> **PASSED** (`0.266s`).

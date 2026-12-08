@@ -26,10 +26,27 @@
 
 ---
 
-## Upcoming Endpoints (Phases 3–8)
+## Implemented Endpoints (Phase 3)
 
-- `/api/v1/sources` — Knowledge source folder authorization and scan triggers (Phase 3).
-- `/api/v1/documents` — Document browser, metadata, preview, and deletion (Phase 3 / Phase 4).
+### Knowledge Sources (`/api/v1/sources`)
+- `GET /api/v1/sources` — List all authorized local folders and document counts.
+- `POST /api/v1/sources` — Authorize an absolute local folder path (`409` if duplicate).
+- `GET /api/v1/sources/{source_id}` — Get source details.
+- `PATCH /api/v1/sources/{source_id}` — Update name, `is_enabled`, `is_paused`, or `auto_sync`.
+- `POST /api/v1/sources/{source_id}/pause` & `POST /api/v1/sources/{source_id}/resume` — Pause/resume indexing.
+- `POST /api/v1/sources/{source_id}/scan` — Trigger scan & extraction (`run_async: true` dispatches Celery task; `run_async: false` executes inline).
+- `DELETE /api/v1/sources/{source_id}` — Remove source and cascade-delete its indexed records.
+
+### Documents (`/api/v1/documents`)
+- `GET /api/v1/documents` — Browse & filter indexed documents (`source_id`, `extension`, `extraction_status`, `q`, `limit`, `offset`).
+- `GET /api/v1/documents/{document_id}` — Get document metadata & extraction status.
+- `GET /api/v1/documents/{document_id}/preview` — Read-only page-by-page preview (`max_pages` query param).
+- `DELETE /api/v1/documents/{document_id}` — Remove document from index without modifying file on disk.
+
+---
+
+## Upcoming Endpoints (Phases 4–8)
+
 - `/api/v1/search` — Keyword, semantic, and hybrid RRF + cross-encoder search (Phase 5).
 - `/api/v1/chat` & `/api/v1/conversations` — RAG Q&A and conversation history (Phase 6).
 - `/api/v1/settings` — AI mode, model selection, and privacy consent controls (Phase 7).
