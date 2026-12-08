@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "enterprise-knowledge-ai-backend"
+version = "0.1.0"
+description = "Backend API, hybrid RAG pipeline, and background worker for Enterprise Knowledge AI"
+readme = "../README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+# Dependencies will be pinned and installed incrementally per phase:
+# Phase 2: fastapi, uvicorn, sqlalchemy, alembic, psycopg[binary], pgvector, pydantic-settings, redis, celery, httpx, pytest
+# Phase 3: pymupdf, python-docx, openpyxl, python-pptx, pandas, pytesseract, pillow
+# Phase 4: sentence-transformers, tiktoken, torch (CPU)
+# Phase 8: watchdog
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
