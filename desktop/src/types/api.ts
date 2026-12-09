@@ -9,7 +9,8 @@ export type PageId =
   | "history"
   | "settings";
 
-export type AIMode = "local_only" | "cloud_only" | "hybrid";
+export type AIMode = "local" | "server" | "auto" | "local_only" | "cloud_only" | "hybrid";
+export type InferenceMode = "local" | "server" | "auto";
 export type SearchMode = "hybrid" | "keyword" | "semantic";
 export type ProviderPreference = "auto" | "local" | "cloud";
 
@@ -235,6 +236,7 @@ export interface ProviderHealthItem {
 export interface ProvidersStatusResponse {
   ollama: ProviderHealthItem;
   openai: ProviderHealthItem;
+  remote_server?: ProviderHealthItem | null;
   ollama_models: string[];
 }
 
@@ -244,6 +246,8 @@ export interface AISettingsResponse {
   cloud_llm_model: string;
   cloud_consent_granted: boolean;
   openai_key_configured: boolean;
+  remote_server_configured?: boolean;
+  remote_https_enforced?: boolean;
   embedding_model: string;
   embedding_dimension: number;
   reranker_model: string;
@@ -284,4 +288,169 @@ export interface ReconcileResponse {
   job_id: string | null;
   sources_reconciled: number;
   results: Array<Record<string, unknown>>;
+}
+
+export interface NativeDeviceCapabilities {
+  os: string;
+  arch: string;
+  cpuCores: number;
+  totalRamGb: number | null;
+  availableRamGb: number | null;
+  memoryLoadPercent: number | null;
+}
+
+export interface InstalledOllamaModel {
+  name: string;
+  size_gb: number;
+  parameter_size: string | null;
+  quantization_level: string | null;
+  is_loaded: boolean;
+}
+
+export interface CapabilitiesResponse {
+  os_name: string;
+  architecture: string;
+  cpu_cores: number;
+  total_ram_gb: number | null;
+  available_ram_gb: number | null;
+  memory_load_percent: number | null;
+  cpu_load_1m: number | null;
+  gpu_available: boolean;
+  gpu_name: string | null;
+  gpu_vram_mb: number | null;
+  acceleration_backend: string;
+  ollama_installed: boolean;
+  ollama_running: boolean;
+  configured_model: string;
+  configured_model_available: boolean;
+  configured_model_loaded: boolean;
+  configured_model_size_gb: number | null;
+  estimated_required_ram_gb: number | null;
+  local_suitable: boolean;
+  suitability_reason: string;
+  recommended_model: string;
+  recommended_num_ctx: number;
+  recommended_num_thread: number;
+  installed_models: InstalledOllamaModel[];
+  local_health: ProviderHealthItem;
+  remote_health: ProviderHealthItem;
+}
+
+export interface InferenceDiagnosticsResponse {
+  active_mode: InferenceMode;
+  privacy_mode: "local_only" | "remote_permitted";
+  remote_https_enforced: boolean;
+  remote_payload_encryption_enabled: boolean;
+  providers: Record<string, ProviderHealthItem>;
+  circuit_breaker: Record<
+    string,
+    {
+      state: string;
+      consecutive_failures: number;
+      cooldown_remaining_seconds: number;
+      total_trips: number;
+    }
+  >;
+  telemetry: {
+    total_requests: number;
+    timeout_count: number;
+    fallback_count: number;
+    failure_count: number;
+    last_selected_mode: string | null;
+    last_provider_used: string | null;
+    last_model_name: string | null;
+    averages: Record<string, number>;
+    recent_events: Array<Record<string, unknown>>;
+  };
+  capabilities: CapabilitiesResponse;
+}
+
+export interface InferenceGeneratePayload {
+  query: string;
+  mode?: InferenceMode;
+  stream?: boolean;
+  allow_remote?: boolean;
+  allow_local_fallback?: boolean;
+  conversation_id?: string | null;
+  retrieval_mode?: SearchMode;
+  top_k?: number;
+  filters?: SearchFilters;
+  request_id?: string;
+}
+
+export interface InferenceGenerateResponse {
+  request_id: string;
+  status: "success" | "interrupted" | "failed";
+  mode: InferenceMode;
+  provider: "local" | "server" | "none";
+  model: string | null;
+  answer: string;
+  conversation_id: string;
+  user_message_id: string;
+  assistant_message_id: string;
+  insufficient_evidence: boolean;
+  grounding_reason: string;
+  route_reason: string;
+  fallback_used: boolean;
+  fallback_notice: string | null;
+  retrieval_ms: number;
+  rerank_ms: number;
+  load_duration_ms: number;
+  first_token_ms: number;
+  generation_time_ms: number;
+  total_time_ms: number;
+  token_usage: Record<string, number>;
+  tokens_per_second: number;
+  citations: CitationItem[];
+}
+
+export interface InferenceStreamMetaEvent {
+  request_id: string;
+  mode: InferenceMode;
+  provider: "local" | "server" | "none";
+  model: string | null;
+  conversation_id: string;
+  insufficient_evidence: boolean;
+  grounding_reason: string;
+  route_reason?: string;
+  retrieval_ms: number;
+  rerank_ms: number;
+  fallback_used: boolean;
+  fallback_notice: string | null;
+}
+
+export interface InferenceStreamDoneEvent {
+  status: "success";
+  request_id: string;
+  provider: "local" | "server" | "none";
+  model: string | null;
+  conversation_id: string;
+  user_message_id: string;
+  assistant_message_id: string;
+  fallback_used?: boolean;
+  fallback_notice?: string | null;
+  retrieval_ms?: number;
+  rerank_ms?: number;
+  generation_time_ms: number;
+  total_time_ms: number;
+  tokens_per_second?: number;
+}
+
+export interface InferenceStreamInterruptedEvent {
+  status: "interrupted";
+  reason: string;
+  message?: string;
+  request_id: string;
+  provider: string;
+  model: string | null;
+  partial_answer: string;
+}
+
+export interface InferenceStreamHandlers {
+  onMeta?: (data: InferenceStreamMetaEvent) => void;
+  onToken?: (text: string) => void;
+  onCitations?: (citations: CitationItem[]) => void;
+  onDone?: (data: InferenceStreamDoneEvent) => void;
+  onInterrupted?: (data: InferenceStreamInterruptedEvent) => void;
+  onError?: (message: string) => void;
 }

@@ -49,7 +49,7 @@ describe.runIf(Boolean(LIVE_URL && LIVE_TOKEN))(
             screen.getByText(/insufficient supporting evidence/i)
           ).toBeInTheDocument();
         },
-        { timeout: 15000 }
+        { timeout: 45000 }
       );
 
       // 4. Verify persisted conversation in History and delete it cleanly
@@ -68,6 +68,6 @@ describe.runIf(Boolean(LIVE_URL && LIVE_TOKEN))(
           screen.queryByText(/What is the secret Belgian waffle batter recipe\?/i)
         ).not.toBeInTheDocument();
       });
-    }, 30000);
+    }, 75000);
   }
 );

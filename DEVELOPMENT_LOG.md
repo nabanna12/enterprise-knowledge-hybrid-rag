@@ -249,3 +249,29 @@
 - PowerShell AST parser check on `start-enterprise-knowledge-ai.ps1` & `stop-enterprise-knowledge-ai.ps1` -> Exit `0` (`PowerShell scripts syntax OK`).
 - `npm run tauri build -- --bundles nsis` (`desktop/`) -> Exit `0` (`Finished release profile` + NSIS installer `2.04 MiB` in `8m 43s`).
 - Live launcher roundtrip (`.\infrastructure\scripts\start-enterprise-knowledge-ai.ps1 -NoDesktop` + `Invoke-RestMethod http://127.0.0.1:8000/api/v1/health` + `.\infrastructure\scripts\stop-enterprise-knowledge-ai.ps1`) -> Exit `0` (`status: ok`, `api/postgres/pgvector/redis` all `up`, clean process stop).
+
+
+---
+
+## 2026-12-09 — Dual-Mode Local & Server LLM Inference Upgrade (Phases 1–8)
+
+### Actions Performed
+1. **Configuration & Dependencies (`backend/pyproject.toml`, `backend/.env.example`, `backend/app/config.py`):**
+   - Pinned `cryptography==44.0.1` for optional AES-256-GCM remote payload envelope encryption.
+   - Added Ollama runtime controls (`OLLAMA_KEEP_ALIVE`, `OLLAMA_NUM_CTX`, `OLLAMA_NUM_THREAD`), remote FastAPI configuration (`REMOTE_LLM_*`), reliability thresholds (`LLM_MAX_RETRIES`, `LLM_RETRY_BACKOFF_SECONDS`, `LLM_CIRCUIT_BREAKER_*`), and request guards (`INFERENCE_RATE_LIMIT_PER_MINUTE`, `INFERENCE_MAX_QUERY_CHARS`, `INFERENCE_MAX_PAYLOAD_BYTES`).
+2. **Backend Providers & Inference Layer:**
+   - Extended `backend/app/services/ai_providers/base.py` (`InstalledModelInfo`, `StreamChunk`, `AIProviderTimeoutError`, `AIProviderAuthError`, `load_duration_ms`, `first_token_ms`, `tokens_per_second`).
+   - Extended `OllamaProvider` (`ollama_provider.py`) with resident model detection (`/api/ps`), model inventory metadata, `keep_alive`/`num_ctx`/`num_thread` options, NDJSON `generate_stream()`, and timeout mapping.
+   - Implemented `RemoteFastAPIProvider` (`remote_provider.py`) enforcing explicit consent, HTTPS-by-default URL validation, bearer auth, payload byte limits, optional AES-256-GCM payload encryption, single-shot `generate()`, and SSE `generate_stream()`.
+   - Updated `hybrid_search` & `RetrievalResponse` to expose separate `retrieval_ms` and `rerank_ms`.
+   - Created `backend/app/services/inference/` (`service.py`, `capabilities.py`, `reliability.py`, `telemetry.py`) implementing `UnifiedInferenceService`, `CapabilityDetectionService` (Windows `GlobalMemoryStatusEx` / Linux `/proc/meminfo`, CPU core/load, `nvidia-smi` GPU probe, Ollama model RAM sizing), `ProviderCircuitBreaker`, `RequestIdempotencyStore`, `InferenceRateLimiter`, and non-sensitive `InferenceTelemetryStore`.
+   - Updated `AIProviderRouter` (`router.py`) for canonical mode aliases (`local`, `server`, `auto`) and added bounded retries (`max_retries=3`, `retry_backoff=True`) on Celery ingestion/sync tasks (`backend/app/workers/tasks.py`).
+3. **Backend API Endpoints:**
+   - Created `backend/app/schemas/inference.py` and `backend/app/api/routes/inference.py` (`POST /api/v1/inference/generate` single-shot + SSE streaming, `GET /api/v1/inference/capabilities`, `GET /api/v1/inference/diagnostics`), registered in `backend/app/api/routes/__init__.py`.
+   - Updated `backend/app/schemas/settings.py` and `backend/app/api/routes/settings.py` to support `local`/`server`/`auto` modes and expose non-secret `remote_server` health & HTTPS posture.
+4. **Desktop Shell, Chat Streaming UI & Diagnostics UI:**
+   - Added native Windows `get_device_capabilities` Tauri command (`desktop/src-tauri/src/lib.rs`) + `getDeviceCapabilities()` in `desktop/src/services/tauriBridge.ts`.
+   - Updated `desktop/src/types/api.ts`, `desktop/src/services/apiClient.ts` (`streamInference` SSE reader with cancellation, `generateInference`, `getCapabilities`, `getDiagnostics`), `desktop/src/pages/ChatPage.tsx` (progressive token streaming, Stop, Retry, interrupted state, fallback notice, privacy badge), and `desktop/src/pages/SettingsPage.tsx` (`[Local AI | Server AI | Automatic]` selector, provider health cards, explicit remote permission toggle, Hardware Capabilities & Telemetry panel).
+5. **Testing, Benchmarks, Packaging & Documentation:**
+   - Added `test_unit_phase2_dual_inference.py`, `test_unit_phase3_capabilities_and_modes.py`, `test_unit_phase4_reliability_telemetry_routes.py`, `test_unit_phase7_dual_inference_matrix.py`, and `backend/scripts/benchmark_dual_inference.py`.
+   - Verified `77/77` backend pytest tests, `6/6` desktop Vitest unit + live E2E tests, and rebuilt Windows Tauri binary (`9,751,040` bytes) + NSIS installer (`2,151,227` bytes).

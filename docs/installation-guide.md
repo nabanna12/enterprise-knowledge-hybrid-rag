@@ -1,6 +1,6 @@
 # Installation & Packaging Guide
 
-**Status:** Completed (Phase 11 Verified)
+**Status:** Completed (Phase 11 + Dual-Mode Inference Upgrade Verified)
 
 ## 1. Host Prerequisites (Windows 11 64-bit)
 
@@ -66,3 +66,31 @@ npm run tauri build -- --bundles nsis
 Build outputs:
 - Portable Release Executable: `desktop\src-tauri\target\release\enterprise-knowledge-ai-desktop.exe`
 - Windows NSIS Installer: `desktop\src-tauri\target\release\bundle\nsis\Enterprise Knowledge AI_0.1.0_x64-setup.exe`
+
+---
+
+## 4. Configuring Dual-Mode Inference Providers (Local Ollama & Remote FastAPI Server)
+
+### A. Local Ollama Inference (Default Private Mode)
+Configure inside `backend/.env`:
+- `AI_MODE=local` (or `local_only` for strict offline lock, or `auto` to allow optional fallback)
+- `OLLAMA_BASE_URL=http://127.0.0.1:11434`
+- `OLLAMA_MODEL=llama3.2:latest` (compact option for 8 GB hosts: `llama3.2:1b`)
+- `OLLAMA_KEEP_ALIVE=5m` (keeps model resident between turns to eliminate cold reload overhead)
+- `OLLAMA_NUM_CTX=4096` (or `2048` on constrained RAM hosts)
+- `OLLAMA_NUM_THREAD=0` (`0` uses Ollama default / host capability recommendation)
+
+### B. Remote FastAPI Inference Server (Explicit Consent & HTTPS Required)
+Never place server credentials inside `desktop/` source code. Configure strictly in `backend/.env`:
+- `REMOTE_LLM_BASE_URL=https://inference.example.com` (HTTPS enforced unless `REMOTE_LLM_ALLOW_INSECURE_HTTP=true` for trusted testing)
+- `REMOTE_LLM_ENDPOINT_PATH=/api/v1/inference/generate`
+- `REMOTE_LLM_HEALTH_PATH=/api/v1/health`
+- `REMOTE_LLM_API_KEY=<your-bearer-token>`
+- `REMOTE_LLM_MODEL=remote-default`
+- `REMOTE_LLM_CONSENT_GRANTED=false` (set `true` or toggle explicit consent in Desktop Settings -> **Allow Remote Server Processing**)
+- `REMOTE_LLM_PAYLOAD_ENCRYPTION_KEY=` (optional base64 16/24/32-byte key for AES-256-GCM envelope encryption over HTTPS)
+
+### C. Reliability & Request Safeguards
+- `LLM_MAX_RETRIES=1`, `LLM_RETRY_BACKOFF_SECONDS=0.5`
+- `LLM_CIRCUIT_BREAKER_THRESHOLD=3`, `LLM_CIRCUIT_BREAKER_RESET_SECONDS=60`
+- `INFERENCE_RATE_LIMIT_PER_MINUTE=60`, `INFERENCE_MAX_QUERY_CHARS=4000`, `INFERENCE_MAX_PAYLOAD_BYTES=262144`

@@ -72,9 +72,18 @@
 ## Implemented Endpoints (Phase 7)
 
 ### AI Settings & Provider Health (`/api/v1/settings`)
-- `GET /api/v1/settings` — Return active `ai_mode` (`local_only`, `cloud_only`, `hybrid`), `local_llm_model`, `cloud_llm_model`, `cloud_consent_granted`, `openai_key_configured` boolean (never exposes raw API keys), chunking settings, and live provider health.
-- `PATCH /api/v1/settings` — Update AI mode, models, chunking settings, or cloud consent (rejects `cloud_only` without explicit consent + configured `OPENAI_API_KEY` and records `AuditLog` events).
-- `GET /api/v1/settings/providers/health` — Live Ollama health + local model list and OpenAI configuration status.
+- `GET /api/v1/settings` — Return active `ai_mode` (`local`, `server`, `auto`, plus legacy aliases `local_only`, `cloud_only`, `hybrid`), `local_llm_model`, `cloud_llm_model`, `cloud_consent_granted`, `openai_key_configured`, `remote_server_configured`, `remote_https_enforced` booleans (never exposes raw API keys), chunking settings, and live provider health.
+- `PATCH /api/v1/settings` — Update AI mode, models, chunking settings, or remote processing consent (rejects `server`/`cloud_only` without explicit consent or backend credentials and records non-sensitive `AuditLog` events).
+- `GET /api/v1/settings/providers/health` — Live Ollama health + local model list, OpenAI configuration status, and Remote FastAPI server health status.
+
+---
+
+## Implemented Endpoints (Dual-Mode Inference Upgrade)
+
+### Unified Inference, Capabilities & Diagnostics (`/api/v1/inference`)
+- `POST /api/v1/inference/generate` — Unified RAG inference endpoint accepting `query`, `mode` (`local` | `server` | `auto` + legacy aliases), `stream` (`true` for SSE `meta` / `token` / `citations` / `done` / `interrupted` / `error` frames, `false` for JSON), `allow_remote`, `allow_local_fallback`, `conversation_id`, `retrieval_mode`, `top_k`, `filters`, and optional `request_id` (idempotency). Enforces strict pre-first-token-only streaming fallback.
+- `GET /api/v1/inference/capabilities` — Inspect host OS, CPU cores, free/total RAM, GPU availability (`nvidia-smi`), local Ollama availability, installed/loaded models, RAM suitability verdict, and live local + remote provider health.
+- `GET /api/v1/inference/diagnostics` — Return non-sensitive operational metrics (`total_requests`, `timeout_count`, `fallback_count`, `failure_count`, stage latency averages), circuit breaker states (`local`/`server`), HTTPS & optional AES-256-GCM encryption posture, and hardware capability snapshot. Never returns prompts, document excerpts, or secrets.
 
 ---
 

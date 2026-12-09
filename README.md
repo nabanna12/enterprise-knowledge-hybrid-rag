@@ -2,11 +2,11 @@
 
 **AI-Powered Enterprise Knowledge Search and Retrieval System Using Hybrid Retrieval-Augmented Generation (RAG)**
 
-Enterprise Knowledge AI is a local-first Windows desktop application that indexes authorized local folders, extracts structured text and metadata across document formats (`PDF` + scanned OCR, `DOCX`, `TXT/MD`, `CSV`, `XLSX`, `PPTX`, images), generates local CPU embeddings into PostgreSQL (`pgvector`), performs Hybrid Retrieval (PostgreSQL Full-Text Search + Dense Vector Search + Reciprocal Rank Fusion + Cross-Encoder Reranking), monitors folders in real time with `watchdog`, and answers questions with grounded citations using Local AI (Ollama), Cloud AI (OpenAI API with explicit user consent), or Hybrid routing.
+Enterprise Knowledge AI is a local-first Windows desktop application that indexes authorized local folders, extracts structured text and metadata across document formats (`PDF` + scanned OCR, `DOCX`, `TXT/MD`, `CSV`, `XLSX`, `PPTX`, images), generates local CPU embeddings into PostgreSQL (`pgvector`), performs Hybrid Retrieval (PostgreSQL Full-Text Search + Dense Vector Search + Reciprocal Rank Fusion + Cross-Encoder Reranking), monitors folders in real time with `watchdog`, and answers questions with grounded citations using Dual-Mode Inference: Local AI (Ollama), Remote Server AI (authenticated HTTPS FastAPI server with optional AES-256-GCM payload encryption), or Automatic capability- and privacy-aware routing with Server-Sent Events (SSE) streaming.
 
 ## Project Status
 
-- **All 11 Phases Completed & Verified** — See [PROJECT_STATUS.md](PROJECT_STATUS.md), [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md), and [TEST_REPORT.md](TEST_REPORT.md).
+- **Dual-Mode Local & Server LLM Inference Upgrade Completed & Verified** — See [PROJECT_STATUS.md](PROJECT_STATUS.md), [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md), and [TEST_REPORT.md](TEST_REPORT.md).
 
 ## Repository Structure
 

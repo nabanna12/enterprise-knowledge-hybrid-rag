@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.routes.chat import chat_router, conversations_router
 from app.api.routes.documents import router as documents_router
 from app.api.routes.health import router as health_router
+from app.api.routes.inference import router as inference_router
 from app.api.routes.monitoring import router as monitoring_router
 from app.api.routes.search import router as search_router
 from app.api.routes.settings import router as settings_router
@@ -13,6 +14,7 @@ from app.api.routes.system import router as system_router
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health_router)
+api_router.include_router(inference_router)
 api_router.include_router(system_router)
 api_router.include_router(sources_router)
 api_router.include_router(documents_router)

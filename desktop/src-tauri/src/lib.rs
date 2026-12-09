@@ -178,6 +178,80 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeDeviceCapabilities {
+    pub os: String,
+    pub arch: String,
+    pub cpu_cores: usize,
+    pub total_ram_gb: Option<f64>,
+    pub available_ram_gb: Option<f64>,
+    pub memory_load_percent: Option<u32>,
+}
+
+#[cfg(target_os = "windows")]
+fn query_windows_memory() -> (Option<f64>, Option<f64>, Option<u32>) {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+
+    extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    }
+
+    let mut stat = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+
+    // SAFETY: `dw_length` is set to the exact struct byte size and `stat` is valid for writes.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut stat as *mut MemoryStatusEx) };
+    if ok == 0 || stat.ull_total_phys == 0 {
+        return (None, None, None);
+    }
+    let gb = 1024.0_f64 * 1024.0 * 1024.0;
+    let total = ((stat.ull_total_phys as f64 / gb) * 100.0).round() / 100.0;
+    let avail = ((stat.ull_avail_phys as f64 / gb) * 100.0).round() / 100.0;
+    (Some(total), Some(avail), Some(stat.dw_memory_load))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn query_windows_memory() -> (Option<f64>, Option<f64>, Option<u32>) {
+    (None, None, None)
+}
+
+#[tauri::command]
+fn get_device_capabilities() -> NativeDeviceCapabilities {
+    let cpu_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    let (total_ram_gb, available_ram_gb, memory_load_percent) = query_windows_memory();
+    NativeDeviceCapabilities {
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        cpu_cores,
+        total_ram_gb,
+        available_ram_gb,
+        memory_load_percent,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -188,7 +262,8 @@ pub fn run() {
             check_backend_tcp_health,
             start_local_backend,
             open_local_file_in_os,
-            reveal_in_explorer
+            reveal_in_explorer,
+            get_device_capabilities
         ])
         .build(tauri::generate_context!())
         .expect("error while building Enterprise Knowledge AI desktop shell");

@@ -156,6 +156,8 @@ def hybrid_search(
             mode=mode,
             reranked=False,
             latency_ms=elapsed_ms,
+            retrieval_ms=elapsed_ms,
+            rerank_ms=0,
             keyword_candidates=len(kw_hits),
             semantic_candidates=0,
             hits=kw_hits[:top_k],
@@ -175,6 +177,8 @@ def hybrid_search(
             mode=mode,
             reranked=False,
             latency_ms=elapsed_ms,
+            retrieval_ms=elapsed_ms,
+            rerank_ms=0,
             keyword_candidates=0,
             semantic_candidates=len(sem_hits),
             hits=sem_hits[:top_k],
@@ -198,10 +202,13 @@ def hybrid_search(
         semantic_hits=sem_hits,
         k=rrf_k,
     )
+    retrieval_ms = int((time.perf_counter() - t0) * 1000)
 
     reranked_flag = False
+    rerank_ms = 0
     final_hits = fused[:top_k]
     if use_reranker and fused:
+        t_rerank = time.perf_counter()
         reranker_svc = reranker or get_reranker_service()
         candidates_to_rerank = fused[:effective_candidate_k]
         final_hits = reranker_svc.rerank(
@@ -209,6 +216,7 @@ def hybrid_search(
             candidates_to_rerank,
             top_k=top_k,
         )
+        rerank_ms = int((time.perf_counter() - t_rerank) * 1000)
         reranked_flag = True
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -217,6 +225,8 @@ def hybrid_search(
         mode=mode,
         reranked=reranked_flag,
         latency_ms=elapsed_ms,
+        retrieval_ms=retrieval_ms,
+        rerank_ms=rerank_ms,
         keyword_candidates=len(kw_hits),
         semantic_candidates=len(sem_hits),
         hits=final_hits,

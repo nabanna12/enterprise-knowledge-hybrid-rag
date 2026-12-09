@@ -36,7 +36,12 @@ class AIProviderRouter:
         ollama_provider: OllamaProvider | None = None,
         openai_provider: OpenAIProvider | None = None,
     ) -> None:
-        self.ai_mode = ai_mode
+        mode_aliases = {
+            "local": "local_only",
+            "server": "cloud_only",
+            "auto": "hybrid",
+        }
+        self.ai_mode = mode_aliases.get((ai_mode or "").strip().lower(), ai_mode)
         self.local_model = local_model
         self.cloud_model = cloud_model
         self.cloud_consent_granted = cloud_consent_granted

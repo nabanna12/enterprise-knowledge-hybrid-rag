@@ -49,7 +49,14 @@ def ping_worker(job_id: str, message: str = "ping") -> dict[str, str]:
         db.close()
 
 
-@celery_app.task(name="app.workers.tasks.scan_and_extract_source")
+@celery_app.task(
+    name="app.workers.tasks.scan_and_extract_source",
+    autoretry_for=(Exception,),
+    max_retries=3,
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+)
 def scan_and_extract_source(
     source_id: str,
     job_id: str,
@@ -68,7 +75,14 @@ def scan_and_extract_source(
         db.close()
 
 
-@celery_app.task(name="app.workers.tasks.sync_authorized_file")
+@celery_app.task(
+    name="app.workers.tasks.sync_authorized_file",
+    autoretry_for=(Exception,),
+    max_retries=3,
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+)
 def sync_authorized_file_task(
     source_id: str,
     file_path: str,
@@ -87,7 +101,14 @@ def sync_authorized_file_task(
         db.close()
 
 
-@celery_app.task(name="app.workers.tasks.remove_authorized_file")
+@celery_app.task(
+    name="app.workers.tasks.remove_authorized_file",
+    autoretry_for=(Exception,),
+    max_retries=3,
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+)
 def remove_authorized_file_task(source_id: str, file_path: str) -> dict[str, Any]:
     """Remove a deleted authorized file and cascade-clean chunks/embeddings."""
     db = SessionLocal()
@@ -97,7 +118,14 @@ def remove_authorized_file_task(source_id: str, file_path: str) -> dict[str, Any
         db.close()
 
 
-@celery_app.task(name="app.workers.tasks.reconcile_sources")
+@celery_app.task(
+    name="app.workers.tasks.reconcile_sources",
+    autoretry_for=(Exception,),
+    max_retries=3,
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+)
 def reconcile_sources_task(job_id: str | None = None) -> dict[str, Any]:
     """Reconcile all enabled auto-sync sources via SHA-256 hash and deletion checks."""
     db = SessionLocal()

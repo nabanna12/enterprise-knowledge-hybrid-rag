@@ -59,3 +59,5 @@ class RetrievalResponse:
     keyword_candidates: int
     semantic_candidates: int
     hits: list[RetrievedChunk]
+    retrieval_ms: int = 0
+    rerank_ms: int = 0

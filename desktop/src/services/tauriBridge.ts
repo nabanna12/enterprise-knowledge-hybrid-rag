@@ -46,3 +46,11 @@ export async function revealInExplorer(path: string): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("reveal_in_explorer", { path });
 }
+
+export async function getDeviceCapabilities(): Promise<import("../types/api").NativeDeviceCapabilities | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<import("../types/api").NativeDeviceCapabilities>("get_device_capabilities");
+}

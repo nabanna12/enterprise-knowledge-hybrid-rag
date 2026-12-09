@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Query
 
 from app.api.dependencies import AppSettings, DbSession, LocalAuthToken
+from app.config import get_settings
 from app.core.exceptions import AppError, CloudConsentError, ProviderUnavailableError
 from app.models.operations import ModelConfig
 from app.repositories.operations import AuditLogRepository, ModelConfigRepository
@@ -14,6 +15,7 @@ from app.schemas.settings import (
 )
 from app.services.ai_providers.ollama_provider import OllamaProvider
 from app.services.ai_providers.openai_provider import OpenAIProvider
+from app.services.ai_providers.remote_provider import RemoteFastAPIProvider
 
 router = APIRouter(prefix="/settings", tags=["AI Settings"])
 
@@ -36,6 +38,12 @@ def _collect_provider_status(
     )
     openai_health = openai.health_check(verify_remote=verify_openai_remote)
 
+    settings = get_settings()
+    remote = RemoteFastAPIProvider(
+        consent_granted=bool(cfg.cloud_consent_granted or settings.REMOTE_LLM_CONSENT_GRANTED),
+    )
+    remote_health = remote.health_check(verify_remote=verify_openai_remote)
+
     return ProvidersStatusResponse(
         ollama=ProviderHealthResponse(
             provider_name=ollama_health.provider_name,
@@ -49,6 +57,12 @@ def _collect_provider_status(
             model_name=openai_health.model_name,
             detail=openai_health.detail,
         ),
+        remote_server=ProviderHealthResponse(
+            provider_name=remote_health.provider_name,
+            available=remote_health.available,
+            model_name=remote_health.model_name,
+            detail=remote_health.detail,
+        ),
         ollama_models=ollama_models,
     )
 
@@ -59,6 +73,7 @@ def _serialize_settings(
     openai_key_configured: bool,
     verify_openai_remote: bool = False,
 ) -> AISettingsResponse:
+    settings = get_settings()
     providers = _collect_provider_status(cfg, verify_openai_remote=verify_openai_remote)
     return AISettingsResponse(
         ai_mode=cfg.ai_mode,  # type: ignore[arg-type]
@@ -66,6 +81,10 @@ def _serialize_settings(
         cloud_llm_model=cfg.cloud_llm_model,
         cloud_consent_granted=cfg.cloud_consent_granted,
         openai_key_configured=openai_key_configured,
+        remote_server_configured=bool(
+            settings.REMOTE_LLM_BASE_URL.strip() and settings.REMOTE_LLM_API_KEY.strip()
+        ),
+        remote_https_enforced=not settings.REMOTE_LLM_ALLOW_INSECURE_HTTP,
         embedding_model=cfg.embedding_model,
         embedding_dimension=cfg.embedding_dimension,
         reranker_model=cfg.reranker_model,
@@ -118,6 +137,9 @@ def update_ai_settings(
         raise AppError("chunk_overlap_tokens must be strictly less than chunk_size_tokens.")
 
     key_configured = bool(settings.OPENAI_API_KEY.strip())
+    remote_configured = bool(
+        settings.REMOTE_LLM_BASE_URL.strip() and settings.REMOTE_LLM_API_KEY.strip()
+    )
     if next_mode == "cloud_only":
         if not next_consent:
             raise CloudConsentError(
@@ -126,6 +148,15 @@ def update_ai_settings(
         if not key_configured:
             raise ProviderUnavailableError(
                 "Cannot switch to 'cloud_only' mode because OPENAI_API_KEY is not configured."
+            )
+    elif next_mode == "server":
+        if not next_consent:
+            raise CloudConsentError(
+                "Cannot switch to 'server' mode without granting explicit remote processing permission."
+            )
+        if not remote_configured and not key_configured:
+            raise ProviderUnavailableError(
+                "Cannot switch to 'server' mode because REMOTE_LLM_BASE_URL and REMOTE_LLM_API_KEY are not configured."
             )
 
     prev_consent = cfg.cloud_consent_granted

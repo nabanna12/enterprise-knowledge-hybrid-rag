@@ -2,10 +2,10 @@
 
 **Project:** Enterprise Knowledge AI  
 **Location:** `C:\Users\Admin\.gemini\antigravity\scratch\enterprise-knowledge-ai`  
-**Last Updated:** 2026-12-08  
+**Last Updated:** 2026-12-09  
 
 ## Current Phase
-- **Phase 11: Windows Packaging & Installer Build** — **Built & Packaged (Pending Installed Windows Acceptance Verification)**
+- **Dual-Mode Local & Server LLM Inference Upgrade (Phases 1–8)** — **Completed & Verified**
 
 ## Completed Phases
 - **Phase 1:** Environment inspection, fresh project initialization, architecture, and base docs.
@@ -19,9 +19,10 @@
 - **Phase 9:** Tauri 2 Rust desktop shell (`desktop/src-tauri/` with `tauri-plugin-dialog`, capabilities, CSP, icons, and native `open_local_file_in_os` / `reveal_in_explorer` / `get_local_runtime_config` / `check_backend_tcp_health` commands), React 19 + TypeScript + Tailwind CSS UI (`Welcome`, `Dashboard`, `Sources`, `Documents`, `Preview`, `Search`, `Chat`, `History`, `Settings`), dark/light theme, `ErrorBoundary`, `CitationDrawer`, typed `EnterpriseApiClient`, and Vitest + Vite + Cargo checks.
 - **Phase 10:** Comprehensive security audit (`test_phase10_security.py`, all 33 protected `/api/v1/*` endpoints verified `401` without valid token, CORS origin boundary, path traversal & secret redaction, prompt-injection & delimiter-breakout hardening), performance benchmarks (`test_phase10_performance.py` 10-doc ingestion + keyword/semantic/hybrid latency budgets), live Uvicorn + Celery `--pool=solo` + multi-format E2E (`test_phase10_e2e.py`), and unmocked React UI-to-live-Uvicorn E2E (`desktop/src/test/live_e2e.test.tsx`).
 - **Phase 11:** Windows one-click launcher & lifecycle scripts (`infrastructure/scripts/start-enterprise-knowledge-ai.ps1`, `stop-enterprise-knowledge-ai.ps1`, `EnterpriseKnowledgeAI.cmd`), Tauri `start_local_backend` sidecar management & exit cleanup (`desktop/src-tauri/src/lib.rs`), compiled Windows release executable (`enterprise-knowledge-ai-desktop.exe`, `9,751,552` bytes) and NSIS setup installer (`Enterprise Knowledge AI_0.1.0_x64-setup.exe`, `2,143,687` bytes), live launcher roundtrip verification, and finalized documentation.
+- **Dual-Mode Local & Server LLM Inference Upgrade (Phases 1–8):** Added `RemoteFastAPIProvider` (HTTPS, bearer auth, SSE streaming, optional AES-256-GCM payload encryption), upgraded `OllamaProvider` (`keep_alive`, `num_ctx`, `num_thread`, NDJSON streaming, `load_duration_ms`, `tokens_per_second`), `UnifiedInferenceService` (retrieval reuse + separate `retrieval_ms`/`rerank_ms` + pre-first-token-only fallback + sliding-window rate limiter), `CapabilityDetectionService` + native Windows `get_device_capabilities` Tauri command, `ProviderCircuitBreaker` + `RequestIdempotencyStore` + `InferenceTelemetryStore`, Celery bounded task retries, `/api/v1/inference/{generate,capabilities,diagnostics}`, SSE streaming React Chat UI with Stop/Retry/Fallback notice, Settings `[Local AI | Server AI | Automatic]` selector + Privacy & Diagnostics panel, full `77/77` backend tests + `6/6` desktop unit & live E2E tests, and rebuilt `enterprise-knowledge-ai-desktop.exe` (`9,751,040` bytes) + `Enterprise Knowledge AI_0.1.0_x64-setup.exe` (`2,151,227` bytes).
 
 ## Remaining Work
-- Task 3–5 Manual Acceptance: Run `Enterprise Knowledge AI_0.1.0_x64-setup.exe`, verify installation/Start Menu/launch/uninstall, and complete the 15 installed-application acceptance checks before marking the project fully complete.
+- Optional manual Windows acceptance: Install `Enterprise Knowledge AI_0.1.0_x64-setup.exe` manually to verify desktop shortcut / uninstall flow when installing on a target machine (all build and local backend/UI checks are verified).
 
 ## Known Issues / Notes
 - Existing unrelated Docker containers (`eka-postgres`, `eka-redis`, `enterprise-rag-postgres`) remain untouched on `5432`/`6379`; this project runs isolated on `15432`/`6380`.

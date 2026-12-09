@@ -16,21 +16,24 @@ class ProviderHealthResponse(BaseModel):
 
 
 class ProvidersStatusResponse(BaseModel):
-    """Combined health and local model inventory for Ollama and OpenAI."""
+    """Combined health and local model inventory for Ollama, OpenAI, and Remote Server."""
 
     ollama: ProviderHealthResponse
     openai: ProviderHealthResponse
+    remote_server: ProviderHealthResponse | None = None
     ollama_models: list[str] = Field(default_factory=list)
 
 
 class AISettingsResponse(BaseModel):
     """Non-secret runtime AI provider, model, chunking, and consent settings."""
 
-    ai_mode: Literal["local_only", "cloud_only", "hybrid"]
+    ai_mode: Literal["local", "server", "auto", "local_only", "cloud_only", "hybrid"]
     local_llm_model: str
     cloud_llm_model: str
     cloud_consent_granted: bool
     openai_key_configured: bool
+    remote_server_configured: bool = False
+    remote_https_enforced: bool = True
     embedding_model: str
     embedding_dimension: int
     reranker_model: str
@@ -43,7 +46,7 @@ class AISettingsResponse(BaseModel):
 class AISettingsUpdateRequest(BaseModel):
     """Mutable AI mode, model selection, consent, and chunking settings."""
 
-    ai_mode: Literal["local_only", "cloud_only", "hybrid"] | None = None
+    ai_mode: Literal["local", "server", "auto", "local_only", "cloud_only", "hybrid"] | None = None
     local_llm_model: str | None = Field(default=None, min_length=1, max_length=120)
     cloud_llm_model: str | None = Field(default=None, min_length=1, max_length=120)
     cloud_consent_granted: bool | None = None

@@ -59,15 +59,38 @@ class Settings(BaseSettings):
     CHUNK_OVERLAP_TOKENS: int = 90
 
     # AI Providers
-    AI_MODE: Literal["local_only", "cloud_only", "hybrid"] = "local_only"
+    AI_MODE: Literal["local_only", "cloud_only", "hybrid", "local", "server", "auto"] = "local_only"
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "llama3.2:latest"
     OLLAMA_TIMEOUT_SECONDS: int = 120
+    OLLAMA_KEEP_ALIVE: str = "5m"
+    OLLAMA_NUM_CTX: int = 4096
+    OLLAMA_NUM_THREAD: int = 0
 
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
     OPENAI_CONSENT_GRANTED: bool = False
     OPENAI_TIMEOUT_SECONDS: int = 60
+
+    # Remote FastAPI LLM Server
+    REMOTE_LLM_BASE_URL: str = ""
+    REMOTE_LLM_ENDPOINT_PATH: str = "/api/v1/inference/generate"
+    REMOTE_LLM_HEALTH_PATH: str = "/api/v1/health"
+    REMOTE_LLM_API_KEY: str = ""
+    REMOTE_LLM_MODEL: str = "remote-default"
+    REMOTE_LLM_TIMEOUT_SECONDS: int = 60
+    REMOTE_LLM_CONSENT_GRANTED: bool = False
+    REMOTE_LLM_PAYLOAD_ENCRYPTION_KEY: str = ""
+    REMOTE_LLM_ALLOW_INSECURE_HTTP: bool = False
+
+    # Reliability, Circuit Breaker & Rate Limiting
+    LLM_MAX_RETRIES: int = 1
+    LLM_RETRY_BACKOFF_SECONDS: float = 0.5
+    LLM_CIRCUIT_BREAKER_THRESHOLD: int = 3
+    LLM_CIRCUIT_BREAKER_RESET_SECONDS: int = 60
+    INFERENCE_RATE_LIMIT_PER_MINUTE: int = 60
+    INFERENCE_MAX_QUERY_CHARS: int = 4000
+    INFERENCE_MAX_PAYLOAD_BYTES: int = 262144
 
     # Document Processing & File Monitoring
     TESSERACT_CMD: str = r"C:\Program Files\Tesseract-OCR\tesseract.exe"

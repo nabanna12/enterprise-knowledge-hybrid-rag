@@ -1,7 +1,7 @@
 # Test Report
 
 **Project:** Enterprise Knowledge AI  
-**Last Updated:** 2026-12-08  
+**Last Updated:** 2026-12-09  
 
 ## Summary by Test Category
 
@@ -18,6 +18,28 @@
 - **Phase 9 Desktop Build, TypeScript, Rust & Vitest UI Tests:** **3/3 Vitest UI tests PASSED** (`desktop/src/test/app.test.tsx`), `tsc --noEmit` **PASSED**, `vite build` **PASSED**, `cargo check` (Tauri 2) **PASSED**.
 - **Phase 10 Security, Performance & Live E2E Acceptance Suites:** **5/5 Security & Performance tests PASSED** (`test_phase10_security.py` 4/4, `test_phase10_performance.py` 1/1), **1/1 Live Uvicorn + Celery `--pool=solo` + Ollama Multi-Format E2E PASSED** (`test_phase10_e2e.py`), **1/1 Live Unmocked React UI-to-Backend E2E PASSED** (`desktop/src/test/live_e2e.test.tsx`) -> **59/59** total backend `pytest` suite passing in `190.80s`.
 - **Phase 11 Windows Packaging, NSIS Installer & Launcher Verification:** **PASSED** (`enterprise-knowledge-ai-desktop.exe` `9,751,552` bytes, `Enterprise Knowledge AI_0.1.0_x64-setup.exe` `2,143,687` bytes, PowerShell AST syntax check, and live `start-enterprise-knowledge-ai.ps1 -NoDesktop` -> `/api/v1/health` `ok` -> `stop-enterprise-knowledge-ai.ps1` roundtrip).
+- **Dual-Mode Local & Server LLM Inference Upgrade (Phases 1–8):** **PASSED** — Backend `pytest -v`: **77/77 PASSED** (`200.38s`, including 18 new unit/matrix tests across `test_unit_phase2_dual_inference.py`, `test_unit_phase3_capabilities_and_modes.py`, `test_unit_phase4_reliability_telemetry_routes.py`, `test_unit_phase7_dual_inference_matrix.py`, plus all existing integration/security/performance/E2E tests); Desktop Vitest: **6/6 PASSED** (`5/5` mocked UI unit tests + `1/1` live UI -> FastAPI SSE -> PostgreSQL -> Ollama E2E); Rebuilt `enterprise-knowledge-ai-desktop.exe` (`9,751,040` bytes) and `Enterprise Knowledge AI_0.1.0_x64-setup.exe` (`2,151,227` bytes / `2.05 MiB`).
+
+---
+
+## Dual-Mode Inference Verification & Benchmark Log (2026-12-09)
+
+1. **Backend Automated Test Suite (`.\.venv\Scripts\python.exe -m pytest -v`):**
+   - **77/77 PASSED** in `200.38s`.
+   - New suites verified:
+     - `test_unit_phase2_dual_inference.py` (`5/5`) — Ollama single-shot + NDJSON streaming + timeout mapping, RemoteFastAPIProvider HTTPS/consent/bearer/AES-256-GCM/SSE/401, UnifiedInferenceService modes, rate limiting, validation, and strict no-duplicate-after-first-token streaming rule.
+     - `test_unit_phase3_capabilities_and_modes.py` (`4/4`) — 8 GB RAM host capability checks, large model unsuitability auto-fallback + privacy block, legacy `AIProviderRouter` canonical mode aliases.
+     - `test_unit_phase4_reliability_telemetry_routes.py` (`4/4`) — `ProviderCircuitBreaker` open/half-open/closed transitions, non-sensitive telemetry, Celery bounded retries (`max_retries=3`, `retry_backoff=True`), FastAPI `/api/v1/inference/{generate,capabilities,diagnostics}` single-shot + SSE + auth + idempotency.
+     - `test_unit_phase7_dual_inference_matrix.py` (`5/5`) — missing model, malformed Ollama JSON, remote timeout & HTTP 503, remote mid-stream interruption, both-providers-unavailable, provider recovery back to local, SSE cancellation & pre-first-token fallback, `/api/v1/settings` `server` consent/credentials enforcement.
+2. **Desktop Unit & Live UI-to-Backend E2E (`npm run typecheck; npm run test; npm run build`):**
+   - `tsc --noEmit` -> Exit `0`.
+   - `vitest run` (`desktop/src/test/app.test.tsx` `5/5` + `desktop/src/test/live_e2e.test.tsx` `1/1` against live Uvicorn + Postgres + Ollama) -> **6/6 PASSED** in `51.31s`.
+   - `npm run tauri build -- --bundles nsis` -> Exit `0` in `2m 14s` (`enterprise-knowledge-ai-desktop.exe` `9,751,040` bytes, `Enterprise Knowledge AI_0.1.0_x64-setup.exe` `2,151,227` bytes).
+3. **Host Performance Benchmark (`backend/scripts/benchmark_dual_inference.py` on Windows 11, 4 CPU cores, 7.89 GB RAM, `llama3.2:latest`):**
+   - **Hybrid Retrieval (cold first query + CrossEncoder rerank):** `retrieval_ms: 6421`, `rerank_ms: 5332`, `total_latency_ms: 11754` (`5` hits).
+   - **Local Ollama (`ctx_2048`):** cold single-shot `10,521 ms` (`load_duration_ms: 7,006`, `7.35 tok/s`); warm streaming **`first_token_ms: 493 ms`, `1,051 ms` total, `7.09 tok/s`**.
+   - **Local Ollama (`ctx_4096`):** context switch reload single-shot `9,487 ms` (`load_duration_ms: 5,952`, `6.49 tok/s`); warm streaming `first_token_ms: 590 ms`, `1,146 ms` total, `7.21 tok/s`.
+   - **Remote Adapter Client Overhead (`MockTransport` loopback):** `1 ms` single-shot / `1 ms` first token / `3 ms` combined (excludes WAN latency and remote GPU server compute).
 
 ---
 

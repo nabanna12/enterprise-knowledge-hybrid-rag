@@ -1,6 +1,7 @@
 import type {
   AISettingsResponse,
   AISettingsUpdatePayload,
+  CapabilitiesResponse,
   ChatAskResponse,
   ConversationDetail,
   ConversationSummary,
@@ -10,6 +11,10 @@ import type {
   DocumentListResponse,
   DocumentPreviewResponse,
   HealthResponse,
+  InferenceDiagnosticsResponse,
+  InferenceGeneratePayload,
+  InferenceGenerateResponse,
+  InferenceStreamHandlers,
   IngestionJob,
   KnowledgeSource,
   MonitoringStatusResponse,
@@ -249,5 +254,129 @@ export class EnterpriseApiClient {
       method: "POST",
       body: JSON.stringify({ run_async: runAsync }),
     });
+  }
+
+  getCapabilities(): Promise<CapabilitiesResponse> {
+    return this.request<CapabilitiesResponse>("/api/v1/inference/capabilities");
+  }
+
+  getDiagnostics(): Promise<InferenceDiagnosticsResponse> {
+    return this.request<InferenceDiagnosticsResponse>("/api/v1/inference/diagnostics");
+  }
+
+  generateInference(payload: InferenceGeneratePayload): Promise<InferenceGenerateResponse> {
+    return this.request<InferenceGenerateResponse>("/api/v1/inference/generate", {
+      method: "POST",
+      body: JSON.stringify({ ...payload, stream: false }),
+    });
+  }
+
+  async streamInference(
+    payload: InferenceGeneratePayload,
+    handlers: InferenceStreamHandlers,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    });
+    if (this.token) {
+      headers.set("Authorization", `Bearer ${this.token}`);
+    }
+
+    const isJsdom =
+      typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("jsdom");
+    const response = await fetch(`${this.baseUrl}/api/v1/inference/generate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...payload, stream: true }),
+      ...(signal && !isJsdom ? { signal } : {}),
+    });
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      const errObj =
+        body && typeof body === "object" && "error" in body
+          ? (body as { error: { code?: string; message?: string } }).error
+          : null;
+      const msg =
+        errObj?.message ||
+        (body && typeof body === "object" && "detail" in body
+          ? String((body as { detail: unknown }).detail)
+          : `Streaming request failed with HTTP ${response.status}`);
+      throw new ApiError(msg, response.status, errObj?.code || "http_error");
+    }
+
+    if (!response.body) {
+      throw new ApiError("Readable stream not available in response.", 500, "stream_unsupported");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+
+    const dispatchFrame = (rawFrame: string) => {
+      const lines = rawFrame.split(/\r?\n/);
+      let eventName = "message";
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const rawData = dataLines.join("\n");
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawData) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (eventName === "meta") {
+        handlers.onMeta?.(parsed as unknown as Parameters<NonNullable<InferenceStreamHandlers["onMeta"]>>[0]);
+      } else if (eventName === "token") {
+        const text = typeof parsed.text === "string" ? parsed.text : "";
+        if (text) handlers.onToken?.(text);
+      } else if (eventName === "citations") {
+        const citations = Array.isArray(parsed.citations) ? parsed.citations : [];
+        handlers.onCitations?.(citations as Parameters<NonNullable<InferenceStreamHandlers["onCitations"]>>[0]);
+      } else if (eventName === "done") {
+        handlers.onDone?.(parsed as unknown as Parameters<NonNullable<InferenceStreamHandlers["onDone"]>>[0]);
+      } else if (eventName === "interrupted") {
+        handlers.onInterrupted?.(
+          parsed as unknown as Parameters<NonNullable<InferenceStreamHandlers["onInterrupted"]>>[0]
+        );
+      } else if (eventName === "error") {
+        const msg = typeof parsed.message === "string" ? parsed.message : "Streaming inference error.";
+        handlers.onError?.(msg);
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIndex = buffer.search(/\r?\n\r?\n/);
+        while (sepIndex !== -1) {
+          const frame = buffer.slice(0, sepIndex);
+          const sepMatch = buffer.slice(sepIndex).match(/^\r?\n\r?\n/);
+          const sepLen = sepMatch ? sepMatch[0].length : 2;
+          buffer = buffer.slice(sepIndex + sepLen);
+          if (frame.trim()) {
+            dispatchFrame(frame);
+          }
+          sepIndex = buffer.search(/\r?\n\r?\n/);
+        }
+      }
+      if (buffer.trim()) {
+        dispatchFrame(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
   }
 }
