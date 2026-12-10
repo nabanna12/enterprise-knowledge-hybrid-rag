@@ -5,6 +5,8 @@ export type PageId =
   | "documents"
   | "preview"
   | "search"
+  | "search-comparison"
+  | "evaluation"
   | "chat"
   | "history"
   | "settings";
@@ -518,4 +520,496 @@ export interface InferenceStreamHandlers {
   onDone?: (data: InferenceStreamDoneEvent) => void;
   onInterrupted?: (data: InferenceStreamInterruptedEvent) => void;
   onError?: (message: string) => void;
+}
+
+// ---------------------------------------------------------------------------
+// Retrieval Evaluation & Benchmarking Types
+// ---------------------------------------------------------------------------
+
+export type EvalQueryCategory =
+  | "exact_keyword"
+  | "semantic_paraphrased"
+  | "technical"
+  | "multi_concept"
+  | "unanswerable";
+
+export type BenchmarkConfigCode = "A" | "B" | "C" | "D";
+
+export interface CorpusReadiness {
+  indexed_document_count: number;
+  indexed_chunk_count: number;
+  embedded_chunk_count: number;
+  sufficient_for_evaluation: boolean;
+  warnings: string[];
+}
+
+export interface CandidateChunkItem {
+  chunk_id: string;
+  document_id: string;
+  file_name: string;
+  chunk_index: number;
+  page_number: number | null;
+  section_heading: string | null;
+  excerpt: string;
+  content?: string | null;
+  matched_by: string[];
+  existing_grade: number | null;
+}
+
+export interface SuggestedQueryItem {
+  query_text: string;
+  category: EvalQueryCategory;
+  source_document_id: string;
+  source_chunk_id: string;
+  file_name: string;
+  rationale: string;
+  is_verified: boolean;
+  requires_human_verification: boolean;
+}
+
+export interface SuggestQueriesResponse {
+  suggestions: SuggestedQueryItem[];
+  warnings: string[];
+}
+
+export interface EvalRelevanceLabel {
+  id: string;
+  query_id: string;
+  document_id: string;
+  chunk_id: string;
+  relevance_grade: number;
+  relevance_label_name: string;
+  notes: string | null;
+  verified_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalQueryItem {
+  id: string;
+  dataset_id: string;
+  query_code: string;
+  query_text: string;
+  category: EvalQueryCategory;
+  expected_document_ids: string[];
+  relevance_labels: EvalRelevanceLabel[];
+  notes: string | null;
+  is_verified: boolean;
+  is_unanswerable: boolean;
+  approved_for_benchmark: boolean;
+  source: "human" | "imported" | "suggested";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalDatasetValidation {
+  dataset_id: string;
+  dataset_version: number;
+  total_queries: number;
+  verified_queries: number;
+  unverified_queries: number;
+  queries_by_category: Record<string, number>;
+  queries_missing_positive_labels: string[];
+  ready_for_benchmark: boolean;
+  warnings: string[];
+}
+
+export interface EvalDatasetSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  version: number;
+  query_count: number;
+  verified_query_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalDatasetDetail {
+  id: string;
+  name: string;
+  description: string | null;
+  version: number;
+  queries: EvalQueryItem[];
+  validation: EvalDatasetValidation;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CutoffAggregateMetrics {
+  k: number;
+  eligible_queries: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  mrr: number;
+  map: number;
+  ndcg: number;
+  hit_rate: number;
+  success_rate: number;
+}
+
+export interface LatencySummary {
+  sample_count: number;
+  mean_ms: number;
+  median_ms: number;
+  p95_ms: number;
+  min_ms: number;
+  max_ms: number;
+}
+
+export interface ConfigurationSummary {
+  config_code: BenchmarkConfigCode;
+  name: string;
+  search_mode: string;
+  use_reranker: boolean;
+  description: string | null;
+  total_queries: number;
+  eligible_queries: number;
+  unanswerable_queries: number;
+  zero_relevant_queries: number;
+  unanswerable_empty_retrieval_count: number;
+  failed_queries: number;
+  cutoff_metrics: Record<string, CutoffAggregateMetrics>;
+  latency: LatencySummary;
+  category_metrics: Record<string, Record<string, CutoffAggregateMetrics>>;
+}
+
+export interface BaselineComparisonDelta {
+  baseline_name: string;
+  metric_name: string;
+  cutoff_k: number | null;
+  baseline_value: number;
+  candidate_value: number;
+  absolute_diff: number;
+  percentage_point_diff: number | null;
+  relative_pct_change: number | null;
+}
+
+export interface PairedBootstrapCI {
+  metric_name: string;
+  cutoff_k: number;
+  n_queries: number;
+  n_bootstrap: number;
+  mean_diff: number;
+  ci_lower: number;
+  ci_upper: number;
+  statistically_significant: boolean;
+}
+
+export interface BenchmarkProgress {
+  run_id: string;
+  status: string;
+  total_steps: number;
+  completed_steps: number;
+  percent_complete: number;
+  current_config: string | null;
+  current_query_code: string | null;
+}
+
+export interface BenchmarkRunListItem {
+  id: string;
+  dataset_id: string | null;
+  dataset_name: string;
+  dataset_version: number;
+  status: string;
+  selected_configs: string[];
+  top_k: number;
+  repetitions: number;
+  total_queries: number;
+  eligible_queries: number;
+  unanswerable_queries: number;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface BenchmarkRunsListResponse {
+  total: number;
+  items: BenchmarkRunListItem[];
+}
+
+export interface BenchmarkRunDetail {
+  id: string;
+  dataset_id: string | null;
+  dataset_name: string;
+  dataset_version: number;
+  status: string;
+  selected_configs: BenchmarkConfigCode[];
+  config_snapshots: Record<string, Record<string, unknown>>;
+  top_k: number;
+  candidate_k: number;
+  rrf_k: number;
+  repetitions: number;
+  warmup_enabled: boolean;
+  warmup_latencies_ms: Record<string, number>;
+  filters_snapshot: Record<string, unknown>;
+  corpus_snapshot: Record<string, unknown>;
+  embedding_model: string;
+  embedding_dimension: number;
+  reranker_model: string;
+  app_version: string;
+  database_index_info: Record<string, string>;
+  total_queries: number;
+  eligible_queries: number;
+  unanswerable_queries: number;
+  config_summaries: Record<string, ConfigurationSummary>;
+  baseline_deltas: Record<string, BaselineComparisonDelta[]>;
+  paired_confidence_intervals: Record<string, PairedBootstrapCI[]>;
+  progress: BenchmarkProgress;
+  errors: string[];
+  notes: string | null;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface BenchmarkRetrievedHit {
+  chunk_id: string;
+  document_id: string;
+  file_name: string;
+  chunk_index: number;
+  page_number: number | null;
+  rank: number;
+  score: number;
+  keyword_score: number | null;
+  vector_score: number | null;
+  rrf_score: number;
+  rerank_score: number | null;
+  matched_by: string[];
+  relevance_grade: number | null;
+  excerpt: string;
+}
+
+export interface QueryCutoffMetrics {
+  k: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  reciprocal_rank: number;
+  average_precision: number;
+  ndcg: number;
+  hit: number;
+  success: number;
+  relevant_retrieved_count: number;
+  retrieved_count: number;
+}
+
+export interface BenchmarkQueryResult {
+  id: string;
+  run_id: string;
+  query_id: string | null;
+  query_code: string;
+  query_text: string;
+  category: string;
+  config_code: BenchmarkConfigCode;
+  status: string;
+  error_message: string | null;
+  latency_ms: number;
+  repetition_latencies_ms: number[];
+  eligible_for_ranking_metrics: boolean;
+  is_unanswerable: boolean;
+  total_relevant_count: number;
+  deduplicated_retrieved_count: number;
+  duplicate_retrieved_count: number;
+  cutoffs: Record<string, QueryCutoffMetrics>;
+  retrieved_hits: BenchmarkRetrievedHit[];
+}
+
+export interface BenchmarkQueryResultsPage {
+  run_id: string;
+  total: number;
+  limit: number;
+  offset: number;
+  items: BenchmarkQueryResult[];
+}
+
+export interface HistoricalRunConfigPoint {
+  run_id: string;
+  dataset_name: string;
+  dataset_version: number;
+  started_at: string;
+  config_code: BenchmarkConfigCode;
+  config_name: string;
+  eligible_queries: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  mrr: number;
+  map: number;
+  ndcg: number;
+  mean_latency_ms: number;
+  median_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface HistoricalRunDelta {
+  config_code: BenchmarkConfigCode;
+  baseline_run_id: string;
+  target_run_id: string;
+  precision_diff: number;
+  recall_diff: number;
+  f1_diff: number;
+  mrr_diff: number;
+  map_diff: number;
+  ndcg_diff: number;
+  mean_latency_ms_diff: number;
+  p95_latency_ms_diff: number;
+}
+
+export interface BenchmarkCompareResponse {
+  cutoff_k: number;
+  runs: BenchmarkRunListItem[];
+  points: HistoricalRunConfigPoint[];
+  deltas: HistoricalRunDelta[];
+}
+
+export type ComparisonMethodKey = "keyword" | "semantic" | "hybrid";
+
+export interface LiveComparisonHit {
+  rank: number;
+  chunk_id: string;
+  document_id: string;
+  source_id: string;
+  file_name: string;
+  file_path: string;
+  file_extension: string;
+  chunk_index: number;
+  page_number: number | null;
+  section_heading: string | null;
+  excerpt: string;
+  content: string;
+  raw_score: number;
+  score_type: string;
+  keyword_score: number | null;
+  vector_score: number | null;
+  rrf_score: number | null;
+  rerank_score: number | null;
+  matched_by: string[];
+  relevance_grade: number | null;
+  relevance_label: string | null;
+}
+
+export interface LiveMethodEvalMetrics {
+  cutoff_k: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  mrr: number;
+  ndcg: number;
+  relevant_retrieved_count: number;
+  total_positive_relevant: number;
+}
+
+export interface LiveComparisonMethodPanel {
+  method: ComparisonMethodKey;
+  display_name: string;
+  algorithm_label: string;
+  score_type: string;
+  score_scale_note: string;
+  reranked: boolean;
+  latency_ms: number;
+  retrieval_ms: number;
+  rerank_ms: number;
+  keyword_candidates: number;
+  semantic_candidates: number;
+  total_results: number;
+  hits: LiveComparisonHit[];
+  metrics_at_5: LiveMethodEvalMetrics | null;
+  metrics_at_10: LiveMethodEvalMetrics | null;
+}
+
+export interface Top5SideBySideCell {
+  chunk_id: string;
+  document_id: string;
+  file_name: string;
+  chunk_index: number;
+  raw_score: number;
+  score_type: string;
+  relevance_grade: number | null;
+  relevance_label: string | null;
+  excerpt: string;
+}
+
+export interface Top5SideBySideRow {
+  rank: number;
+  keyword: Top5SideBySideCell | null;
+  semantic: Top5SideBySideCell | null;
+  hybrid: Top5SideBySideCell | null;
+}
+
+export interface UniqueComparisonCandidate {
+  chunk_id: string;
+  document_id: string;
+  file_name: string;
+  chunk_index: number;
+  page_number: number | null;
+  section_heading: string | null;
+  excerpt: string;
+  content: string;
+  keyword_rank: number | null;
+  semantic_rank: number | null;
+  hybrid_rank: number | null;
+  relevance_grade: number | null;
+  relevance_label: string | null;
+  notes: string | null;
+}
+
+export interface RelevantChunkRankPoint {
+  chunk_id: string;
+  document_id: string;
+  file_name: string;
+  chunk_index: number;
+  relevance_grade: number;
+  relevance_label: string;
+  excerpt: string;
+  keyword_rank: number | null;
+  semantic_rank: number | null;
+  hybrid_rank: number | null;
+}
+
+export interface LiveComparisonEvaluationSummary {
+  evaluation_sufficient: boolean;
+  sufficiency_reason: string;
+  coverage_warning: string | null;
+  labeled_chunks_count: number;
+  positive_relevant_count: number;
+  total_unique_top5_chunks: number;
+  labeled_top5_chunks: number;
+  best_method: ComparisonMethodKey | null;
+  is_tie: boolean;
+  tied_methods: ComparisonMethodKey[];
+  winner_summary: string | null;
+}
+
+export interface LiveComparisonDetail {
+  id: string;
+  query_text: string;
+  top_k: number;
+  candidate_k: number;
+  rrf_k: number;
+  filters_snapshot: Record<string, unknown>;
+  corpus_snapshot: Record<string, unknown>;
+  created_at: string;
+  methods: Record<ComparisonMethodKey, LiveComparisonMethodPanel>;
+  top5_table: Top5SideBySideRow[];
+  unique_candidates: UniqueComparisonCandidate[];
+  relevant_rank_positions: RelevantChunkRankPoint[];
+  evaluation: LiveComparisonEvaluationSummary;
+}
+
+export interface LiveComparisonHistoryItem {
+  id: string;
+  query_text: string;
+  top_k: number;
+  created_at: string;
+  keyword_latency_ms: number;
+  semantic_latency_ms: number;
+  hybrid_latency_ms: number;
+  keyword_results: number;
+  semantic_results: number;
+  hybrid_results: number;
+  labeled_chunks_count: number;
+  positive_relevant_count: number;
+  evaluation_sufficient: boolean;
+  best_method: ComparisonMethodKey | null;
+  is_tie: boolean;
 }

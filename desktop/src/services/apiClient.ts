@@ -1,17 +1,30 @@
 import type {
   AISettingsResponse,
   AISettingsUpdatePayload,
+  BenchmarkCompareResponse,
+  BenchmarkConfigCode,
+  BenchmarkProgress,
+  BenchmarkQueryResultsPage,
+  BenchmarkRunDetail,
+  BenchmarkRunsListResponse,
+  CandidateChunkItem,
   CapabilitiesResponse,
   ChatAskResponse,
   CloudConnectionTestResponse,
   CloudModelsListResponse,
   ConversationDetail,
   ConversationSummary,
+  CorpusReadiness,
   DetailedHealthResponse,
   DocumentChunkItem,
   DocumentItem,
   DocumentListResponse,
   DocumentPreviewResponse,
+  EvalDatasetDetail,
+  EvalDatasetSummary,
+  EvalQueryCategory,
+  EvalQueryItem,
+  EvalRelevanceLabel,
   GroqApiKeyStatusResponse,
   HealthResponse,
   InferenceDiagnosticsResponse,
@@ -20,6 +33,8 @@ import type {
   InferenceStreamHandlers,
   IngestionJob,
   KnowledgeSource,
+  LiveComparisonDetail,
+  LiveComparisonHistoryItem,
   LocalConnectionTestResponse,
   MonitoringStatusResponse,
   ProviderPreference,
@@ -28,6 +43,7 @@ import type {
   SearchFilters,
   SearchMode,
   SearchResponse,
+  SuggestQueriesResponse,
 } from "../types/api";
 
 export class ApiError extends Error {
@@ -417,5 +433,294 @@ export class EnterpriseApiClient {
     } finally {
       reader.releaseLock();
     }
+  }
+
+  private async requestDownloadText(path: string): Promise<string> {
+    const headers = new Headers();
+    if (this.token) {
+      headers.set("Authorization", `Bearer ${this.token}`);
+    }
+    const response = await fetch(`${this.baseUrl}${path}`, { headers });
+    if (!response.ok) {
+      throw new ApiError(`Export failed with HTTP ${response.status}`, response.status, "export_error");
+    }
+    return response.text();
+  }
+
+  getCorpusReadiness(): Promise<CorpusReadiness> {
+    return this.request<CorpusReadiness>("/api/v1/evaluation/corpus-readiness");
+  }
+
+  searchCandidateChunks(payload: {
+    query_text: string;
+    dataset_id?: string;
+    query_id?: string;
+    top_k?: number;
+    include_semantic?: boolean;
+  }): Promise<CandidateChunkItem[]> {
+    return this.request<CandidateChunkItem[]>("/api/v1/evaluation/chunks/search", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  suggestEvaluationQueries(maxSuggestions = 5): Promise<SuggestQueriesResponse> {
+    return this.request<SuggestQueriesResponse>("/api/v1/evaluation/suggest-queries", {
+      method: "POST",
+      body: JSON.stringify({ max_suggestions: maxSuggestions }),
+    });
+  }
+
+  listEvalDatasets(): Promise<EvalDatasetSummary[]> {
+    return this.request<EvalDatasetSummary[]>("/api/v1/evaluation/datasets");
+  }
+
+  createEvalDataset(payload: { name: string; description?: string | null }): Promise<EvalDatasetDetail> {
+    return this.request<EvalDatasetDetail>("/api/v1/evaluation/datasets", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  getEvalDataset(datasetId: string): Promise<EvalDatasetDetail> {
+    return this.request<EvalDatasetDetail>(`/api/v1/evaluation/datasets/${datasetId}`);
+  }
+
+  deleteEvalDataset(datasetId: string): Promise<void> {
+    return this.request<void>(`/api/v1/evaluation/datasets/${datasetId}`, { method: "DELETE" });
+  }
+
+  exportEvalDatasetText(datasetId: string): Promise<string> {
+    return this.requestDownloadText(`/api/v1/evaluation/datasets/${datasetId}/export`);
+  }
+
+  importEvalDataset(payload: Record<string, unknown>, nameOverride?: string): Promise<EvalDatasetDetail> {
+    return this.request<EvalDatasetDetail>("/api/v1/evaluation/datasets/import", {
+      method: "POST",
+      body: JSON.stringify({ payload, name_override: nameOverride }),
+    });
+  }
+
+  addEvalQuery(
+    datasetId: string,
+    payload: {
+      query_text: string;
+      category: EvalQueryCategory;
+      expected_document_ids?: string[];
+      notes?: string | null;
+      is_verified?: boolean;
+      source?: "human" | "imported" | "suggested";
+    }
+  ): Promise<EvalQueryItem> {
+    return this.request<EvalQueryItem>(`/api/v1/evaluation/datasets/${datasetId}/queries`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateEvalQuery(
+    datasetId: string,
+    queryId: string,
+    payload: {
+      query_text?: string;
+      category?: EvalQueryCategory;
+      notes?: string | null;
+      is_verified?: boolean;
+    }
+  ): Promise<EvalQueryItem> {
+    return this.request<EvalQueryItem>(`/api/v1/evaluation/datasets/${datasetId}/queries/${queryId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteEvalQuery(datasetId: string, queryId: string): Promise<void> {
+    return this.request<void>(`/api/v1/evaluation/datasets/${datasetId}/queries/${queryId}`, {
+      method: "DELETE",
+    });
+  }
+
+  upsertRelevanceLabel(
+    datasetId: string,
+    queryId: string,
+    payload: {
+      chunk_id: string;
+      document_id: string;
+      relevance_grade: number;
+      notes?: string | null;
+    }
+  ): Promise<EvalRelevanceLabel> {
+    return this.request<EvalRelevanceLabel>(
+      `/api/v1/evaluation/datasets/${datasetId}/queries/${queryId}/labels`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  deleteRelevanceLabel(datasetId: string, queryId: string, chunkId: string): Promise<void> {
+    return this.request<void>(
+      `/api/v1/evaluation/datasets/${datasetId}/queries/${queryId}/labels/${chunkId}`,
+      { method: "DELETE" }
+    );
+  }
+
+  runBenchmark(payload: {
+    dataset_id: string;
+    selected_configs?: BenchmarkConfigCode[];
+    top_k?: number;
+    candidate_k?: number;
+    rrf_k?: number;
+    repetitions?: number;
+    warmup_enabled?: boolean;
+    run_async?: boolean;
+    notes?: string | null;
+  }): Promise<BenchmarkRunDetail> {
+    return this.request<BenchmarkRunDetail>("/api/v1/evaluation/runs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  listBenchmarkRuns(params?: {
+    dataset_id?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<BenchmarkRunsListResponse> {
+    const sp = new URLSearchParams();
+    if (params?.dataset_id) sp.set("dataset_id", params.dataset_id);
+    if (params?.limit) sp.set("limit", String(params.limit));
+    if (params?.offset) sp.set("offset", String(params.offset));
+    const qs = sp.toString();
+    return this.request<BenchmarkRunsListResponse>(`/api/v1/evaluation/runs${qs ? `?${qs}` : ""}`);
+  }
+
+  getBenchmarkRun(runId: string): Promise<BenchmarkRunDetail> {
+    return this.request<BenchmarkRunDetail>(`/api/v1/evaluation/runs/${runId}`);
+  }
+
+  getBenchmarkProgress(runId: string): Promise<BenchmarkProgress> {
+    return this.request<BenchmarkProgress>(`/api/v1/evaluation/runs/${runId}/progress`);
+  }
+
+  cancelBenchmarkRun(runId: string): Promise<BenchmarkProgress> {
+    return this.request<BenchmarkProgress>(`/api/v1/evaluation/runs/${runId}/cancel`, {
+      method: "POST",
+    });
+  }
+
+  deleteBenchmarkRun(runId: string): Promise<void> {
+    return this.request<void>(`/api/v1/evaluation/runs/${runId}`, { method: "DELETE" });
+  }
+
+  getBenchmarkResults(
+    runId: string,
+    params?: {
+      config_code?: string;
+      category?: string;
+      query_id?: string;
+      limit?: number;
+      offset?: number;
+    }
+  ): Promise<BenchmarkQueryResultsPage> {
+    const sp = new URLSearchParams();
+    if (params?.config_code) sp.set("config_code", params.config_code);
+    if (params?.category) sp.set("category", params.category);
+    if (params?.query_id) sp.set("query_id", params.query_id);
+    if (params?.limit) sp.set("limit", String(params.limit));
+    if (params?.offset) sp.set("offset", String(params.offset));
+    const qs = sp.toString();
+    return this.request<BenchmarkQueryResultsPage>(
+      `/api/v1/evaluation/runs/${runId}/results${qs ? `?${qs}` : ""}`
+    );
+  }
+
+  compareBenchmarkRuns(runIds: string[], cutoffK = 5): Promise<BenchmarkCompareResponse> {
+    return this.request<BenchmarkCompareResponse>("/api/v1/evaluation/runs/compare", {
+      method: "POST",
+      body: JSON.stringify({ run_ids: runIds, cutoff_k: cutoffK }),
+    });
+  }
+
+  exportBenchmarkCsvText(runId: string): Promise<string> {
+    return this.requestDownloadText(`/api/v1/evaluation/runs/${runId}/export/csv`);
+  }
+
+  exportBenchmarkJsonText(runId: string): Promise<string> {
+    return this.requestDownloadText(`/api/v1/evaluation/runs/${runId}/export/json`);
+  }
+
+  async exportBenchmarkReportBlob(
+    runId: string,
+    format: "pdf" | "markdown",
+    cutoffK = 5,
+    compareRunIds?: string[]
+  ): Promise<Blob> {
+    const sp = new URLSearchParams({ format, cutoff_k: String(cutoffK) });
+    if (compareRunIds && compareRunIds.length >= 2) {
+      sp.set("compare_run_ids", compareRunIds.join(","));
+    }
+    const headers = new Headers();
+    if (this.token) {
+      headers.set("Authorization", `Bearer ${this.token}`);
+    }
+    const response = await fetch(
+      `${this.baseUrl}/api/v1/evaluation/runs/${runId}/export/report?${sp.toString()}`,
+      { headers }
+    );
+    if (!response.ok) {
+      throw new ApiError(`Report export failed with HTTP ${response.status}`, response.status, "export_error");
+    }
+    return response.blob();
+  }
+
+  executeLiveSearchComparison(payload: {
+    query: string;
+    top_k?: 5 | 10;
+    candidate_k?: number;
+    rrf_k?: number;
+    filters?: SearchFilters;
+  }): Promise<LiveComparisonDetail> {
+    return this.request<LiveComparisonDetail>("/api/v1/search/compare", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  listLiveSearchComparisons(limit = 30, offset = 0): Promise<LiveComparisonHistoryItem[]> {
+    return this.request<LiveComparisonHistoryItem[]>(
+      `/api/v1/search/compare?limit=${limit}&offset=${offset}`
+    );
+  }
+
+  getLiveSearchComparison(comparisonId: string): Promise<LiveComparisonDetail> {
+    return this.request<LiveComparisonDetail>(`/api/v1/search/compare/${comparisonId}`);
+  }
+
+  deleteLiveSearchComparison(comparisonId: string): Promise<void> {
+    return this.request<void>(`/api/v1/search/compare/${comparisonId}`, { method: "DELETE" });
+  }
+
+  upsertLiveComparisonLabel(
+    comparisonId: string,
+    payload: {
+      chunk_id: string;
+      document_id: string;
+      relevance_grade: number;
+      notes?: string | null;
+    }
+  ): Promise<LiveComparisonDetail> {
+    return this.request<LiveComparisonDetail>(`/api/v1/search/compare/${comparisonId}/labels`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteLiveComparisonLabel(comparisonId: string, chunkId: string): Promise<LiveComparisonDetail> {
+    return this.request<LiveComparisonDetail>(
+      `/api/v1/search/compare/${comparisonId}/labels/${chunkId}`,
+      { method: "DELETE" }
+    );
   }
 }

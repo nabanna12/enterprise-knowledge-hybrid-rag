@@ -1,7 +1,9 @@
 import React from "react";
 import {
+  BarChart3,
   FileText,
   FolderKanban,
+  GitCompareArrows,
   History,
   LayoutDashboard,
   MessageSquare,
@@ -27,6 +29,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: "sources", label: "Sources", icon: FolderKanban },
   { id: "documents", label: "Documents", icon: FileText },
   { id: "search", label: "Hybrid Search", icon: Search },
+  { id: "search-comparison", label: "Search Comparison", icon: GitCompareArrows },
+  { id: "evaluation", label: "Retrieval Evaluation", icon: BarChart3 },
   { id: "chat", label: "RAG Chat", icon: MessageSquare },
   { id: "history", label: "History", icon: History },
   { id: "settings", label: "Settings", icon: Settings },

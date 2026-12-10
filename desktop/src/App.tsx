@@ -4,8 +4,10 @@ import { AppShell } from "./layouts/AppShell";
 import { ChatPage } from "./pages/ChatPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
+import { EvaluationPage } from "./pages/EvaluationPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { PreviewPage } from "./pages/PreviewPage";
+import { SearchComparisonPage } from "./pages/SearchComparisonPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
@@ -27,6 +29,10 @@ function ActiveView() {
       return <PreviewPage />;
     case "search":
       return <SearchPage />;
+    case "search-comparison":
+      return <SearchComparisonPage />;
+    case "evaluation":
+      return <EvaluationPage />;
     case "chat":
       return <ChatPage />;
     case "history":
