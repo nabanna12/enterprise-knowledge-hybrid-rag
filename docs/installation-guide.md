@@ -94,3 +94,33 @@ Never place server credentials inside `desktop/` source code. Configure strictly
 - `LLM_MAX_RETRIES=1`, `LLM_RETRY_BACKOFF_SECONDS=0.5`
 - `LLM_CIRCUIT_BREAKER_THRESHOLD=3`, `LLM_CIRCUIT_BREAKER_RESET_SECONDS=60`
 - `INFERENCE_RATE_LIMIT_PER_MINUTE=60`, `INFERENCE_MAX_QUERY_CHARS=4000`, `INFERENCE_MAX_PAYLOAD_BYTES=262144`
+
+---
+
+## 5. Groq Cloud API Setup (Free Tier), Windows Credential Manager & Troubleshooting
+
+### A. Generating Your Groq API Key (Free Tier, No Credit Card Required to Start)
+1. Sign in at the official Groq Console (`https://console.groq.com`) and create a personal API key under **API Keys**.
+2. Do **not** paste your API key into `.env`, source code, Git, or chat prompts.
+3. Open **Enterprise Knowledge AI -> Settings -> Cloud AI**:
+   - Confirm **Cloud Provider** is **Groq Cloud API** and **Groq API Base URL** is `https://api.groq.com/openai/v1`.
+   - Paste your `gsk_...` key into **Groq API Key** and click **Save API Key** (stored strictly inside **Windows Credential Manager**, never in SQLite/PostgreSQL/localStorage, and cleared from the input immediately).
+   - Click **Test Connection** to verify authentication against `GET /models`.
+   - Click **Fetch Available Models**, pick your preferred model (e.g., `llama-3.1-8b-instant` or `openai/gpt-oss-20b`), and scroll to **Privacy** to check **Allow Cloud Inference** if you wish to permit cloud requests.
+   - Choose `[ Automatic (Recommended) ]`, `[ Local AI ]`, or `[ Cloud AI ]`, then click **Save AI & Privacy Settings**.
+
+### B. Free-Tier Limitations & Behavior
+- Groq's free tier enforces rate caps **per model, per organization** (for example typical free-tier caps include ~10–30 RPM, 100–1,000 RPD, ~8,000 TPM input+output limits on larger models, and daily token caps; inspect live limits under **Settings -> Limits** at `https://console.groq.com`).
+- Requests sending oversized prompts exceeding the per-minute TPM quota return **HTTP 429**; use concise `top_k` values and supported models.
+- Unsupported OpenAI parameters (`logprobs`, `logit_bias`, `top_logprobs`, `messages[].name`) are never sent by `GroqProvider`, and custom AES-GCM envelopes are never sent to Groq's standard HTTPS API.
+
+### C. Privacy, Consent & Routing Guarantees
+- **Consent cannot be bypassed:** Neither saving an API key nor selecting **Automatic** mode nor passing `allow_remote=true` on an API request enables cloud inference while **Allow Cloud Inference** is unchecked in Settings (`403 cloud_consent_required`).
+- **Local mode (`local` / `local_only`):** Uses Ollama only; never contacts Groq.
+- **Automatic mode (`auto` / `hybrid`):** Uses Local Ollama whenever healthy and suitable for your 8 GB host; switches to Groq before streaming begins only when Ollama is unavailable/unsuitable and explicit cloud consent is enabled. Never switches providers mid-stream after tokens have started arriving.
+
+### D. Troubleshooting
+- **HTTP 401 / 403 on Test Connection:** Verify your key is active/not revoked in Groq Console, re-save it via **Save API Key**, and click **Test Connection**.
+- **HTTP 429 Rate Limited:** Wait briefly or pick a higher-throughput free-tier model via **Fetch Available Models**.
+- **Secret Storage Unavailable (`503`):** Ensure your Windows user session has Credential Manager enabled and `keyring==25.6.0` (`WinVaultKeyring`) is installed in `backend/.venv`. Plaintext fallback is intentionally disabled.
+- **Ollama Service Stopped / Model Missing:** Launch Ollama on Windows and verify `ollama list` shows `llama3.2:latest` and `nomic-embed-text:latest`, or click **Test Local Connection** in Settings.

@@ -2,10 +2,10 @@
 
 **Project:** Enterprise Knowledge AI  
 **Location:** `C:\Users\Admin\.gemini\antigravity\scratch\enterprise-knowledge-ai`  
-**Last Updated:** 2026-12-09  
+**Last Updated:** 2026-12-10  
 
 ## Current Phase
-- **Dual-Mode Local & Server LLM Inference Upgrade (Phases 1–8)** — **Completed & Verified**
+- **Groq Cloud API, Windows Credential Manager & Intelligent Hybrid Inference Upgrade** — **Completed & Verified**
 
 ## Completed Phases
 - **Phase 1:** Environment inspection, fresh project initialization, architecture, and base docs.
@@ -20,6 +20,7 @@
 - **Phase 10:** Comprehensive security audit (`test_phase10_security.py`, all 33 protected `/api/v1/*` endpoints verified `401` without valid token, CORS origin boundary, path traversal & secret redaction, prompt-injection & delimiter-breakout hardening), performance benchmarks (`test_phase10_performance.py` 10-doc ingestion + keyword/semantic/hybrid latency budgets), live Uvicorn + Celery `--pool=solo` + multi-format E2E (`test_phase10_e2e.py`), and unmocked React UI-to-live-Uvicorn E2E (`desktop/src/test/live_e2e.test.tsx`).
 - **Phase 11:** Windows one-click launcher & lifecycle scripts (`infrastructure/scripts/start-enterprise-knowledge-ai.ps1`, `stop-enterprise-knowledge-ai.ps1`, `EnterpriseKnowledgeAI.cmd`), Tauri `start_local_backend` sidecar management & exit cleanup (`desktop/src-tauri/src/lib.rs`), compiled Windows release executable (`enterprise-knowledge-ai-desktop.exe`, `9,751,552` bytes) and NSIS setup installer (`Enterprise Knowledge AI_0.1.0_x64-setup.exe`, `2,143,687` bytes), live launcher roundtrip verification, and finalized documentation.
 - **Dual-Mode Local & Server LLM Inference Upgrade (Phases 1–8):** Added `RemoteFastAPIProvider` (HTTPS, bearer auth, SSE streaming, optional AES-256-GCM payload encryption), upgraded `OllamaProvider` (`keep_alive`, `num_ctx`, `num_thread`, NDJSON streaming, `load_duration_ms`, `tokens_per_second`), `UnifiedInferenceService` (retrieval reuse + separate `retrieval_ms`/`rerank_ms` + pre-first-token-only fallback + sliding-window rate limiter), `CapabilityDetectionService` + native Windows `get_device_capabilities` Tauri command, `ProviderCircuitBreaker` + `RequestIdempotencyStore` + `InferenceTelemetryStore`, Celery bounded task retries, `/api/v1/inference/{generate,capabilities,diagnostics}`, SSE streaming React Chat UI with Stop/Retry/Fallback notice, Settings `[Local AI | Server AI | Automatic]` selector + Privacy & Diagnostics panel, full `77/77` backend tests + `6/6` desktop unit & live E2E tests, and rebuilt `enterprise-knowledge-ai-desktop.exe` (`9,751,040` bytes) + `Enterprise Knowledge AI_0.1.0_x64-setup.exe` (`2,151,227` bytes).
+- **Groq Cloud API, Windows Credential Manager & Hybrid Routing Upgrade (Stages 1–13):** Implemented `keyring==25.6.0` Windows Credential Manager secret storage (`backend/app/core/secrets.py` using `WinVaultKeyring` without plaintext fallback), `gsk_...` log redaction, `GroqProvider` (`https://api.groq.com/openai/v1` OpenAI-compatible JSON/SSE/model discovery/connection testing), security fix preventing `allow_remote=true` from bypassing persisted `cloud_consent_granted`, authenticated Groq & Ollama management routes under `/api/v1/settings/providers/*`, Settings UI (`AI Provider`, `Local AI`, `Cloud AI` key save/mask/remove/test/fetch-models, `Privacy`), Chat active provider badge (`Local AI` / `Groq Cloud AI`), full **86/86** backend tests + **7/7** desktop unit & live E2E tests, live Windows launcher roundtrip, and rebuilt `enterprise-knowledge-ai-desktop.exe` (`9,753,088` bytes) + `Enterprise Knowledge AI_0.1.0_x64-setup.exe` (`2,152,649` bytes).
 
 ## Remaining Work
 - Optional manual Windows acceptance: Install `Enterprise Knowledge AI_0.1.0_x64-setup.exe` manually to verify desktop shortcut / uninstall flow when installing on a target machine (all build and local backend/UI checks are verified).

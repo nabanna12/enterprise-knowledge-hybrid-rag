@@ -9,8 +9,8 @@ export type PageId =
   | "history"
   | "settings";
 
-export type AIMode = "local" | "server" | "auto" | "local_only" | "cloud_only" | "hybrid";
-export type InferenceMode = "local" | "server" | "auto";
+export type AIMode = "local" | "cloud" | "server" | "auto" | "local_only" | "cloud_only" | "hybrid";
+export type InferenceMode = "local" | "cloud" | "server" | "auto";
 export type SearchMode = "hybrid" | "keyword" | "semantic";
 export type ProviderPreference = "auto" | "local" | "cloud";
 
@@ -233,19 +233,37 @@ export interface ProviderHealthItem {
   detail: string;
 }
 
+export interface SecretStorageStatus {
+  available: boolean;
+  backend_name: string;
+  detail: string;
+}
+
 export interface ProvidersStatusResponse {
   ollama: ProviderHealthItem;
   openai: ProviderHealthItem;
+  groq?: ProviderHealthItem | null;
   remote_server?: ProviderHealthItem | null;
   ollama_models: string[];
 }
 
 export interface AISettingsResponse {
   ai_mode: AIMode;
+  cloud_provider?: "groq" | "remote" | "openai";
   local_llm_model: string;
   cloud_llm_model: string;
   cloud_consent_granted: boolean;
   openai_key_configured: boolean;
+  groq_base_url?: string;
+  groq_model?: string;
+  groq_enabled?: boolean;
+  groq_key_configured?: boolean;
+  secret_storage?: SecretStorageStatus | null;
+  last_cloud_test?: {
+    ok: boolean | null;
+    detail: string | null;
+    tested_at: string | null;
+  } | null;
   remote_server_configured?: boolean;
   remote_https_enforced?: boolean;
   embedding_model: string;
@@ -259,11 +277,48 @@ export interface AISettingsResponse {
 
 export interface AISettingsUpdatePayload {
   ai_mode?: AIMode;
+  cloud_provider?: "groq" | "remote" | "openai";
   local_llm_model?: string;
   cloud_llm_model?: string;
+  groq_base_url?: string;
+  groq_model?: string;
+  groq_enabled?: boolean;
   cloud_consent_granted?: boolean;
   chunk_size_tokens?: number;
   chunk_overlap_tokens?: number;
+}
+
+export interface GroqApiKeyStatusResponse {
+  configured: boolean;
+  secret_storage: SecretStorageStatus;
+  detail: string;
+}
+
+export interface CloudConnectionTestResponse {
+  provider: string;
+  ok: boolean;
+  detail: string;
+  model_count: number;
+  configured_model_available: boolean;
+  tested_at: string;
+}
+
+export interface CloudModelInfo {
+  id: string;
+  owned_by: string | null;
+  context_window: number | null;
+}
+
+export interface CloudModelsListResponse {
+  provider: string;
+  models: CloudModelInfo[];
+}
+
+export interface LocalConnectionTestResponse {
+  ok: boolean;
+  model_name: string;
+  detail: string;
+  installed_models: string[];
 }
 
 export interface WatchedSourceItem {
@@ -382,7 +437,9 @@ export interface InferenceGenerateResponse {
   request_id: string;
   status: "success" | "interrupted" | "failed";
   mode: InferenceMode;
-  provider: "local" | "server" | "none";
+  provider: "local" | "cloud" | "server" | "none";
+  provider_name?: string | null;
+  provider_label?: string;
   model: string | null;
   answer: string;
   conversation_id: string;
@@ -407,7 +464,9 @@ export interface InferenceGenerateResponse {
 export interface InferenceStreamMetaEvent {
   request_id: string;
   mode: InferenceMode;
-  provider: "local" | "server" | "none";
+  provider: "local" | "cloud" | "server" | "none";
+  provider_name?: string | null;
+  provider_label?: string;
   model: string | null;
   conversation_id: string;
   insufficient_evidence: boolean;
@@ -422,7 +481,9 @@ export interface InferenceStreamMetaEvent {
 export interface InferenceStreamDoneEvent {
   status: "success";
   request_id: string;
-  provider: "local" | "server" | "none";
+  provider: "local" | "cloud" | "server" | "none";
+  provider_name?: string | null;
+  provider_label?: string;
   model: string | null;
   conversation_id: string;
   user_message_id: string;

@@ -371,10 +371,16 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
       if (url.endsWith("/api/v1/settings")) {
         return mockJsonResponse({
           ai_mode: "local",
+          cloud_provider: "groq",
           local_llm_model: "llama3.2:latest",
-          cloud_llm_model: "gpt-4o-mini",
+          cloud_llm_model: "llama-3.1-8b-instant",
           cloud_consent_granted: false,
           openai_key_configured: false,
+          groq_base_url: "https://api.groq.com/openai/v1",
+          groq_model: "llama-3.1-8b-instant",
+          groq_enabled: false,
+          groq_key_configured: false,
+          secret_storage: { available: true, backend_name: "WinVaultKeyring", detail: "OK" },
           remote_server_configured: false,
           remote_https_enforced: true,
           embedding_model: "BAAI/bge-small-en-v1.5",
@@ -386,6 +392,7 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
           providers: {
             ollama: { provider_name: "ollama", available: true, model_name: "llama3.2:latest", detail: "OK" },
             openai: { provider_name: "openai", available: false, model_name: "gpt-4o-mini", detail: "Disabled" },
+            groq: { provider_name: "groq", available: false, model_name: "llama-3.1-8b-instant", detail: "API key not configured" },
             remote_server: { provider_name: "server", available: false, model_name: "remote-default", detail: "Disabled" },
             ollama_models: ["llama3.2:latest"],
           },
@@ -453,8 +460,9 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Settings$/i }));
 
     expect(await screen.findByRole("radio", { name: /Local AI/i })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("radio", { name: /Server AI/i })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Cloud AI/i })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Automatic/i })).toBeInTheDocument();
+    expect(screen.getByText(/API Key: Not Configured/i)).toBeInTheDocument();
     expect(screen.getByText(/Privacy: Local Processing Only/i)).toBeInTheDocument();
     expect(await screen.findByText(/Device Capabilities & Inference Diagnostics/i)).toBeInTheDocument();
     expect(screen.getByText(/3\.1 GB free \/ 8 GB total/i)).toBeInTheDocument();
@@ -637,5 +645,229 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
     fireEvent.click(retryButtons[0]);
 
     expect(await screen.findByText(/Complete recovered answer\./i)).toBeInTheDocument();
+  });
+
+  it("completes Groq API key save, test, model fetch, consent, mode switch, removal, and Chat provider badge", async () => {
+    localStorage.setItem("eka_onboarded", "true");
+    localStorage.setItem("eka_api_token", "local-test-token");
+
+    let keyConfigured = false;
+    let consent = false;
+    let mode: "local" | "cloud" | "auto" = "local";
+    let selectedModel = "llama-3.1-8b-instant";
+    let lastTest: { ok: boolean; detail: string; tested_at: string } | null = null;
+
+    const buildSettingsPayload = () => ({
+      ai_mode: mode,
+      cloud_provider: "groq",
+      local_llm_model: "llama3.2:latest",
+      cloud_llm_model: selectedModel,
+      cloud_consent_granted: consent,
+      openai_key_configured: false,
+      groq_base_url: "https://api.groq.com/openai/v1",
+      groq_model: selectedModel,
+      groq_enabled: consent && keyConfigured,
+      groq_key_configured: keyConfigured,
+      secret_storage: { available: true, backend_name: "WinVaultKeyring", detail: "Active" },
+      last_cloud_test: lastTest,
+      embedding_model: "BAAI/bge-small-en-v1.5",
+      embedding_dimension: 384,
+      reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2",
+      chunk_size_tokens: 600,
+      chunk_overlap_tokens: 90,
+      updated_at: "2026-12-10T01:00:00Z",
+      providers: {
+        ollama: { provider_name: "ollama", available: true, model_name: "llama3.2:latest", detail: "OK" },
+        openai: { provider_name: "openai", available: false, model_name: "gpt-4o-mini", detail: "Disabled" },
+        groq: {
+          provider_name: "groq",
+          available: keyConfigured && consent,
+          model_name: selectedModel,
+          detail: keyConfigured ? "Configured" : "Not configured",
+        },
+        ollama_models: ["llama3.2:latest"],
+      },
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      if (url.endsWith("/api/v1/health/detailed")) {
+        return mockJsonResponse({
+          status: "ok",
+          app_name: "Enterprise Knowledge AI",
+          environment: "development",
+          components: { api: { status: "up", detail: "OK" } },
+          ai_mode: mode,
+          embedding_model: "BAAI/bge-small-en-v1.5",
+          embedding_dimension: 384,
+          openai_consent_granted: consent,
+          openai_key_configured: false,
+        });
+      }
+      if (url.endsWith("/api/v1/settings/providers/groq/api-key")) {
+        if (method === "PUT") {
+          keyConfigured = true;
+          return mockJsonResponse({
+            configured: true,
+            secret_storage: { available: true, backend_name: "WinVaultKeyring", detail: "Active" },
+            detail: "Groq API key saved securely in OS Credential Manager.",
+          });
+        }
+        if (method === "DELETE") {
+          keyConfigured = false;
+          return mockJsonResponse({
+            configured: false,
+            secret_storage: { available: true, backend_name: "WinVaultKeyring", detail: "Active" },
+            detail: "Groq API key removed from OS Credential Manager.",
+          });
+        }
+      }
+      if (url.endsWith("/api/v1/settings/providers/groq/test") && method === "POST") {
+        lastTest = {
+          ok: true,
+          detail: "Connected to Groq (2 models available).",
+          tested_at: "2026-12-10T01:05:00Z",
+        };
+        return mockJsonResponse({
+          provider: "groq",
+          ok: true,
+          detail: "Connected to Groq (2 models available).",
+          model_count: 2,
+          configured_model_available: true,
+          tested_at: "2026-12-10T01:05:00Z",
+        });
+      }
+      if (url.endsWith("/api/v1/settings/providers/groq/models")) {
+        return mockJsonResponse({
+          provider: "groq",
+          models: [
+            { id: "llama-3.1-8b-instant", owned_by: "Meta", context_window: 131072 },
+            { id: "openai/gpt-oss-20b", owned_by: "OpenAI", context_window: 131072 },
+          ],
+        });
+      }
+      if (url.endsWith("/api/v1/settings")) {
+        if (method === "PATCH") {
+          const patch = JSON.parse(String(init?.body || "{}")) as Record<string, unknown>;
+          if (patch.ai_mode) mode = patch.ai_mode as "local" | "cloud" | "auto";
+          if (typeof patch.cloud_consent_granted === "boolean") consent = patch.cloud_consent_granted;
+          if (typeof patch.groq_model === "string") selectedModel = patch.groq_model;
+        }
+        return mockJsonResponse(buildSettingsPayload());
+      }
+      if (url.endsWith("/api/v1/inference/diagnostics")) {
+        return mockJsonResponse({
+          active_mode: mode,
+          privacy_mode: consent && mode !== "local" ? "remote_permitted" : "local_only",
+          remote_https_enforced: true,
+          remote_payload_encryption_enabled: false,
+          providers: {
+            local: { provider_name: "ollama", available: true, model_name: "llama3.2:latest", detail: "OK" },
+            server: { provider_name: "groq", available: keyConfigured && consent, model_name: selectedModel, detail: "OK" },
+          },
+          circuit_breaker: {
+            local: { state: "closed", consecutive_failures: 0, cooldown_remaining_seconds: 0, total_trips: 0 },
+            cloud: { state: "closed", consecutive_failures: 0, cooldown_remaining_seconds: 0, total_trips: 0 },
+          },
+          telemetry: {
+            total_requests: 0,
+            timeout_count: 0,
+            fallback_count: 0,
+            failure_count: 0,
+            last_selected_mode: null,
+            last_provider_used: null,
+            last_model_name: null,
+            averages: {},
+            recent_events: [],
+          },
+          capabilities: {
+            os_name: "Windows",
+            architecture: "AMD64",
+            cpu_cores: 4,
+            total_ram_gb: 8,
+            available_ram_gb: 3,
+            memory_load_percent: 62,
+            cpu_load_1m: null,
+            gpu_available: false,
+            gpu_name: null,
+            gpu_vram_mb: null,
+            acceleration_backend: "cpu",
+            ollama_installed: true,
+            ollama_running: true,
+            configured_model: "llama3.2:latest",
+            configured_model_available: true,
+            configured_model_loaded: true,
+            configured_model_size_gb: 2,
+            estimated_required_ram_gb: 2.5,
+            local_suitable: true,
+            suitability_reason: "OK",
+            recommended_model: "llama3.2:latest",
+            recommended_num_ctx: 2048,
+            recommended_num_thread: 3,
+            installed_models: [],
+            local_health: { provider_name: "ollama", available: true, model_name: "llama3.2:latest", detail: "OK" },
+            remote_health: { provider_name: "groq", available: true, model_name: selectedModel, detail: "OK" },
+          },
+        });
+      }
+      if (url.endsWith("/api/v1/sources")) return mockJsonResponse([]);
+      if (url.endsWith("/api/v1/conversations")) return mockJsonResponse([]);
+      if (url.endsWith("/api/v1/monitoring/status")) {
+        return mockJsonResponse({
+          running: false,
+          dispatch_mode: "celery",
+          debounce_seconds: 2,
+          watched_count: 0,
+          watched_sources: [],
+          pending_events: 0,
+          events_dispatched: 0,
+          last_event_at: null,
+        });
+      }
+      return mockJsonResponse({});
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings$/i }));
+
+    // 1. Toggle show/hide & save key
+    const keyInput = await screen.findByLabelText(/Groq API Key/i);
+    expect(keyInput).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: /Show API key/i }));
+    expect(keyInput).toHaveAttribute("type", "text");
+
+    fireEvent.change(keyInput, { target: { value: "gsk_frontend_secret_12345" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save API Key/i }));
+
+    expect(await screen.findByText(/API Key: Configured/i)).toBeInTheDocument();
+    expect((screen.getByLabelText(/Groq API Key/i) as HTMLInputElement).value).toBe("");
+
+    // 2. Test connection & fetch models
+    fireEvent.click(screen.getByRole("button", { name: /^Test Connection$/i }));
+    expect(await screen.findByText(/Connected to Groq \(2 models available\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Fetch Available Models/i }));
+    expect(await screen.findByText(/Loaded 2 models from Groq\./i)).toBeInTheDocument();
+
+    const modelSelect = screen.getByLabelText(/Selected Groq Model/i) as HTMLSelectElement;
+    fireEvent.change(modelSelect, { target: { value: "openai/gpt-oss-20b" } });
+    expect(modelSelect.value).toBe("openai/gpt-oss-20b");
+
+    // 3. Switch mode & enable consent
+    fireEvent.click(screen.getByRole("radio", { name: /Cloud AI/i }));
+    const consentCheckbox = screen.getByLabelText(/Allow Cloud Inference/i);
+    fireEvent.click(consentCheckbox);
+    fireEvent.click(screen.getByRole("button", { name: /Save AI & Privacy Settings/i }));
+    expect(await screen.findByText(/Privacy: Cloud Inference Active When Routed/i)).toBeInTheDocument();
+
+    // 4. Verify Chat displays active Groq Cloud AI provider
+    fireEvent.click(screen.getByRole("button", { name: /RAG Chat/i }));
+    expect(await screen.findByText(/Groq Cloud AI/i)).toBeInTheDocument();
+
+    // 5. Return to Settings and remove API key cleanly
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Remove API Key/i }));
+    expect(await screen.findByText(/API Key: Not Configured/i)).toBeInTheDocument();
   });
 });

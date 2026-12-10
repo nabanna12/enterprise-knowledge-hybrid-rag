@@ -27,6 +27,7 @@
 | **Docker Compose** | Installed | `Docker Compose version v5.5.1` |
 | **WSL2** | Installed (Docker Distro Only) | `wsl.exe` installed, default version `2`. Only `docker-desktop` distro is present (currently `Stopped`). No separate Ubuntu/Linux WSL2 development distro is installed. |
 | **Ollama** | Installed & Active | `ollama version is 0.40.21` (`C:\Users\Admin\AppData\Local\Programs\Ollama\ollama.exe`). Models already pulled: `llama3.2:latest` (`2.0 GB`), `nomic-embed-text:latest` (`274 MB`). |
+| **OS Secret Store (`keyring`)** | Verified (`2026-12-10`) | `keyring==25.6.0` using `WinVaultKeyring` (Windows Credential Manager); verified live `set_password` / `get_password` / `delete_password` roundtrip. |
 | **Tesseract OCR** | Installed (Phase 3) | `UB-Mannheim.TesseractOCR` Version `5.4.0.20240606` installed via `winget` (`C:\Program Files\Tesseract-OCR\tesseract.exe`), verified live with `pytesseract`. |
 | **Winget** | Installed | `C:\Users\Admin\AppData\Local\Microsoft\WindowsApps\winget.exe` |
 

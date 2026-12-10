@@ -71,10 +71,15 @@
 
 ## Implemented Endpoints (Phase 7)
 
-### AI Settings & Provider Health (`/api/v1/settings`)
-- `GET /api/v1/settings` — Return active `ai_mode` (`local`, `server`, `auto`, plus legacy aliases `local_only`, `cloud_only`, `hybrid`), `local_llm_model`, `cloud_llm_model`, `cloud_consent_granted`, `openai_key_configured`, `remote_server_configured`, `remote_https_enforced` booleans (never exposes raw API keys), chunking settings, and live provider health.
-- `PATCH /api/v1/settings` — Update AI mode, models, chunking settings, or remote processing consent (rejects `server`/`cloud_only` without explicit consent or backend credentials and records non-sensitive `AuditLog` events).
-- `GET /api/v1/settings/providers/health` — Live Ollama health + local model list, OpenAI configuration status, and Remote FastAPI server health status.
+### AI Settings, Windows Credential Manager Secrets & Provider Health (`/api/v1/settings`)
+- `GET /api/v1/settings` — Return active `ai_mode` (`local`, `cloud`, `server`, `auto`, plus legacy aliases `local_only`, `cloud_only`, `hybrid`), `cloud_provider` (`groq` | `remote` | `openai`), `groq_base_url`, `groq_model`, `groq_enabled`, masked `groq_key_configured` boolean (never exposes raw API keys), `secret_storage` backend status (`WinVaultKeyring`), `last_cloud_test`, chunking settings, and live provider health.
+- `PATCH /api/v1/settings` — Update AI mode, cloud provider, models, HTTPS `groq_base_url`, chunking settings, or persisted `cloud_consent_granted` (rejects `cloud`/`cloud_only`/`server` without explicit consent or configured key and records non-sensitive `AuditLog` events).
+- `PUT /api/v1/settings/providers/groq/api-key` — Save or replace the Groq API key strictly inside **Windows Credential Manager** (`keyring`). Never returns the key value. Fails cleanly with HTTP `503` if secure storage is unavailable (never falls back to plaintext).
+- `DELETE /api/v1/settings/providers/groq/api-key` — Remove the stored Groq API key from Windows Credential Manager and disable `groq_enabled`.
+- `POST /api/v1/settings/providers/groq/test` — Test Groq HTTPS connectivity and key authentication via `GET /models` using stored credentials.
+- `GET /api/v1/settings/providers/groq/models` — Fetch available Groq models (`id`, `owned_by`, `context_window`) from `GET /models`.
+- `POST /api/v1/settings/providers/ollama/test` — Test local Ollama connectivity and return installed model inventory.
+- `GET /api/v1/settings/providers/health` — Live Ollama health + local model list, Groq, OpenAI configuration status, and Remote FastAPI server health status.
 
 ---
 

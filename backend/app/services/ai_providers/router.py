@@ -38,6 +38,7 @@ class AIProviderRouter:
     ) -> None:
         mode_aliases = {
             "local": "local_only",
+            "cloud": "cloud_only",
             "server": "cloud_only",
             "auto": "hybrid",
         }

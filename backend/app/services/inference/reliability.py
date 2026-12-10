@@ -74,7 +74,7 @@ class ProviderCircuitBreaker:
         now = time.monotonic()
         with self._lock:
             snapshot: dict[str, dict[str, Any]] = {}
-            for key in ("local", "server"):
+            for key in ("local", "cloud", "server"):
                 entry = self._entries.get(key)
                 if entry is None:
                     snapshot[key] = {

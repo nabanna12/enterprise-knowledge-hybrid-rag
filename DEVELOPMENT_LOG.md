@@ -275,3 +275,26 @@
 5. **Testing, Benchmarks, Packaging & Documentation:**
    - Added `test_unit_phase2_dual_inference.py`, `test_unit_phase3_capabilities_and_modes.py`, `test_unit_phase4_reliability_telemetry_routes.py`, `test_unit_phase7_dual_inference_matrix.py`, and `backend/scripts/benchmark_dual_inference.py`.
    - Verified `77/77` backend pytest tests, `6/6` desktop Vitest unit + live E2E tests, and rebuilt Windows Tauri binary (`9,751,040` bytes) + NSIS installer (`2,151,227` bytes).
+
+
+---
+
+## 2026-12-10 — Secure Groq Cloud API, Windows Credential Manager & Consent-Hardened Hybrid Routing
+
+### Actions Performed
+1. **Windows Credential Manager Secret Storage & Log Hardening:**
+   - Installed and pinned `keyring==25.6.0` (`WinVaultKeyring` verified live on Windows 11) in `backend/pyproject.toml`.
+   - Created `backend/app/core/secrets.py` (`save_provider_api_key`, `get_provider_api_key`, `has_provider_api_key`, `delete_provider_api_key`, `get_secret_storage_status`) refusing fail/null/plaintext backends (`SecretStorageError` HTTP `503`).
+   - Created `backend/app/core/provider_state.py` persisting only non-secret cloud preferences (`cloud_provider`, `groq_base_url`, `groq_enabled`, `last_cloud_test`) under `backend/data/cloud_provider_state.json`.
+   - Updated `SecretRedactionFilter` (`backend/app/core/logging.py`) to mask `gsk_...` API keys.
+2. **Groq Provider & Configuration:**
+   - Added `CLOUD_PROVIDER`, `GROQ_API_BASE_URL`, `GROQ_MODEL`, `GROQ_TIMEOUT_SECONDS`, `GROQ_ENABLED` in `backend/app/config.py` and `backend/.env.example`.
+   - Implemented `backend/app/services/ai_providers/groq_provider.py` (`GroqProvider`) supporting `https://api.groq.com/openai/v1`, `/models` discovery + connection testing, non-streaming & SSE streaming `/chat/completions`, `x_groq.usage` extraction, and strict mapping of `401`, `403`, `429`, `500`, timeouts, malformed SSE, and empty responses without sending AES-GCM envelopes or unsupported OpenAI params (`logprobs`, `logit_bias`, `top_logprobs`).
+3. **Router Security Fix & Backend Settings Routes:**
+   - Audited and patched `UnifiedInferenceService._build_providers` (`backend/app/services/inference/service.py`) so request-level `allow_remote=true` can never bypass persisted `ModelConfig.cloud_consent_granted=False`.
+   - Added `dont_autoretry_for=(AppError,)` on Celery background tasks (`backend/app/workers/tasks.py`) so validation/missing-folder domain errors do not block `--pool=solo` with backoff retries.
+   - Updated `backend/app/schemas/settings.py`, `backend/app/schemas/inference.py`, `backend/app/api/routes/settings.py`, and `backend/app/api/routes/inference.py` with `PUT/DELETE /api/v1/settings/providers/groq/api-key`, `POST /api/v1/settings/providers/groq/test`, `GET /api/v1/settings/providers/groq/models`, and `POST /api/v1/settings/providers/ollama/test`.
+4. **Desktop UI, Tests & Build Verification:**
+   - Updated `desktop/src/types/api.ts`, `desktop/src/services/apiClient.ts`, `desktop/src/pages/SettingsPage.tsx` (`AI Provider` `[Automatic | Local AI | Cloud AI]`, `Local AI`, `Cloud AI` key management/testing/model selector, `Privacy` consent explanation), and `desktop/src/pages/ChatPage.tsx` (`Local AI` / `Groq Cloud AI` active provider indicator & consent alignment).
+   - Added `backend/tests/test_unit_groq_and_secrets.py` (9 tests) and expanded `desktop/src/test/app.test.tsx` (6 tests).
+   - Verified `86/86` backend `pytest`, `7/7` desktop Vitest unit + live E2E, rebuilt Windows Tauri release binary (`9,753,088` bytes) + NSIS setup installer (`2,152,649` bytes), updated docs, and passed live Windows launcher roundtrip.

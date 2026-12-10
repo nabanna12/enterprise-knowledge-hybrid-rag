@@ -3,6 +3,8 @@ import type {
   AISettingsUpdatePayload,
   CapabilitiesResponse,
   ChatAskResponse,
+  CloudConnectionTestResponse,
+  CloudModelsListResponse,
   ConversationDetail,
   ConversationSummary,
   DetailedHealthResponse,
@@ -10,6 +12,7 @@ import type {
   DocumentItem,
   DocumentListResponse,
   DocumentPreviewResponse,
+  GroqApiKeyStatusResponse,
   HealthResponse,
   InferenceDiagnosticsResponse,
   InferenceGeneratePayload,
@@ -17,6 +20,7 @@ import type {
   InferenceStreamHandlers,
   IngestionJob,
   KnowledgeSource,
+  LocalConnectionTestResponse,
   MonitoringStatusResponse,
   ProviderPreference,
   ProvidersStatusResponse,
@@ -231,6 +235,35 @@ export class EnterpriseApiClient {
 
   getProvidersHealth(): Promise<ProvidersStatusResponse> {
     return this.request<ProvidersStatusResponse>("/api/v1/settings/providers/health");
+  }
+
+  saveGroqApiKey(apiKey: string): Promise<GroqApiKeyStatusResponse> {
+    return this.request<GroqApiKeyStatusResponse>("/api/v1/settings/providers/groq/api-key", {
+      method: "PUT",
+      body: JSON.stringify({ api_key: apiKey }),
+    });
+  }
+
+  removeGroqApiKey(): Promise<GroqApiKeyStatusResponse> {
+    return this.request<GroqApiKeyStatusResponse>("/api/v1/settings/providers/groq/api-key", {
+      method: "DELETE",
+    });
+  }
+
+  testGroqConnection(): Promise<CloudConnectionTestResponse> {
+    return this.request<CloudConnectionTestResponse>("/api/v1/settings/providers/groq/test", {
+      method: "POST",
+    });
+  }
+
+  fetchGroqModels(): Promise<CloudModelsListResponse> {
+    return this.request<CloudModelsListResponse>("/api/v1/settings/providers/groq/models");
+  }
+
+  testOllamaConnection(): Promise<LocalConnectionTestResponse> {
+    return this.request<LocalConnectionTestResponse>("/api/v1/settings/providers/ollama/test", {
+      method: "POST",
+    });
   }
 
   getMonitoringStatus(): Promise<MonitoringStatusResponse> {

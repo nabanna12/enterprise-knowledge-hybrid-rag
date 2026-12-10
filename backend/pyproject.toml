@@ -33,8 +33,9 @@ dependencies = [
     "sentence-transformers==3.3.1",
     # Phase 8: Real-time File Monitoring
     "watchdog==6.0.0",
-    # Dual-mode Remote Payload Encryption
+    # Dual-mode Remote Payload Encryption & Windows Credential Manager Secret Storage
     "cryptography==44.0.1",
+    "keyring==25.6.0",
 ]
 
 [project.optional-dependencies]

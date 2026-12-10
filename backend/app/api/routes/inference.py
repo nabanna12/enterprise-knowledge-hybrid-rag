@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import LocalAuthToken
 from app.config import get_settings
+from app.core.provider_state import load_cloud_provider_state
 from app.database import get_db
 from app.repositories.operations import ModelConfigRepository
 from app.schemas.chat import CitationResponse
@@ -22,6 +23,7 @@ from app.schemas.inference import (
     InstalledOllamaModelSchema,
 )
 from app.schemas.settings import ProviderHealthResponse
+from app.services.ai_providers.groq_provider import GroqProvider
 from app.services.ai_providers.ollama_provider import OllamaProvider
 from app.services.ai_providers.remote_provider import RemoteFastAPIProvider
 from app.services.inference.capabilities import CapabilityDetectionService
@@ -56,15 +58,42 @@ def _build_capabilities_payload(
     settings = get_settings()
     cfg = ModelConfigRepository(db).get_active()
     local_model = cfg.local_llm_model if cfg is not None else settings.OLLAMA_MODEL
-    consent = bool((cfg.cloud_consent_granted if cfg is not None else False) or settings.REMOTE_LLM_CONSENT_GRANTED)
+    consent = (
+        bool(cfg.cloud_consent_granted)
+        if cfg is not None
+        else bool(settings.REMOTE_LLM_CONSENT_GRANTED)
+    )
+    runtime_state = load_cloud_provider_state()
+    raw_cloud_model = cfg.cloud_llm_model if cfg is not None else settings.GROQ_MODEL
+    groq_model = (
+        settings.GROQ_MODEL
+        if not raw_cloud_model or raw_cloud_model.startswith("gpt-")
+        else raw_cloud_model
+    )
 
     ollama = (service._ollama_override if service else None) or OllamaProvider(model_name=local_model)
-    remote = (service._remote_override if service else None) or RemoteFastAPIProvider(consent_granted=consent)
+    if service and service._groq_override is not None:
+        remote: Any = service._groq_override
+        remote_health = remote.health_check(verify_remote=False)
+    elif service and service._remote_override is not None:
+        remote = service._remote_override
+        remote_health = remote.health_check(verify_remote=True)
+    elif runtime_state.cloud_provider == "remote" and settings.REMOTE_LLM_BASE_URL.strip():
+        remote = RemoteFastAPIProvider(consent_granted=consent)
+        remote_health = remote.health_check(verify_remote=True)
+    else:
+        remote = GroqProvider(
+            base_url=runtime_state.groq_base_url,
+            model_name=groq_model,
+            consent_granted=consent,
+            enabled=runtime_state.groq_enabled,
+        )
+        remote_health = remote.health_check(verify_remote=False)
+
     cap_svc = (service._capability_service if service and service._capability_service is not None else CapabilityDetectionService())
 
     report = cap_svc.assess(ollama_provider=ollama, model_name=local_model)
     local_health = ollama.health_check()
-    remote_health = remote.health_check(verify_remote=True)
 
     return CapabilitiesResponse(
         os_name=report.os_name,
@@ -145,6 +174,8 @@ async def generate_inference(
             status=result.status,
             mode=result.mode,
             provider=result.provider,
+            provider_name=result.provider_name,
+            provider_label=result.provider_label,
             model=result.model,
             answer=result.answer,
             conversation_id=result.conversation_id,
@@ -235,7 +266,11 @@ def get_inference_diagnostics(
     settings = get_settings()
     cfg = ModelConfigRepository(db).get_active()
     active_mode = normalize_inference_mode(cfg.ai_mode if cfg is not None else settings.AI_MODE)
-    remote_permitted = bool((cfg.cloud_consent_granted if cfg is not None else False) or settings.REMOTE_LLM_CONSENT_GRANTED)
+    remote_permitted = (
+        bool(cfg.cloud_consent_granted)
+        if cfg is not None
+        else bool(settings.REMOTE_LLM_CONSENT_GRANTED)
+    )
 
     caps = _build_capabilities_payload(db, service=service)
     cb = (service._circuit_breaker if service._circuit_breaker is not None else get_default_circuit_breaker())

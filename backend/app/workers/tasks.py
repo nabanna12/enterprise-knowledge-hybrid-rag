@@ -5,6 +5,7 @@ import logging
 from typing import Any
 import uuid
 
+from app.core.exceptions import AppError
 from app.database import SessionLocal
 from app.repositories.operations import AuditLogRepository, IngestionJobRepository
 from app.services.orchestration.ingestion import (
@@ -52,6 +53,7 @@ def ping_worker(job_id: str, message: str = "ping") -> dict[str, str]:
 @celery_app.task(
     name="app.workers.tasks.scan_and_extract_source",
     autoretry_for=(Exception,),
+    dont_autoretry_for=(AppError,),
     max_retries=3,
     retry_backoff=True,
     retry_backoff_max=60,
@@ -78,6 +80,7 @@ def scan_and_extract_source(
 @celery_app.task(
     name="app.workers.tasks.sync_authorized_file",
     autoretry_for=(Exception,),
+    dont_autoretry_for=(AppError,),
     max_retries=3,
     retry_backoff=True,
     retry_backoff_max=60,
@@ -104,6 +107,7 @@ def sync_authorized_file_task(
 @celery_app.task(
     name="app.workers.tasks.remove_authorized_file",
     autoretry_for=(Exception,),
+    dont_autoretry_for=(AppError,),
     max_retries=3,
     retry_backoff=True,
     retry_backoff_max=60,
@@ -121,6 +125,7 @@ def remove_authorized_file_task(source_id: str, file_path: str) -> dict[str, Any
 @celery_app.task(
     name="app.workers.tasks.reconcile_sources",
     autoretry_for=(Exception,),
+    dont_autoretry_for=(AppError,),
     max_retries=3,
     retry_backoff=True,
     retry_backoff_max=60,

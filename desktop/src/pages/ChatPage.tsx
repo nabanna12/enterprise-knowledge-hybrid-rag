@@ -24,8 +24,18 @@ type StreamRunState = "idle" | "streaming" | "completed" | "interrupted" | "fail
 
 function normalizeSettingMode(mode?: string | null): InferenceMode {
   if (mode === "local" || mode === "local_only") return "local";
-  if (mode === "server" || mode === "cloud_only") return "server";
+  if (mode === "cloud" || mode === "cloud_only") return "cloud";
+  if (mode === "server") return "server";
   return "auto";
+}
+
+function formatProviderName(name?: string | null, label?: string | null): string {
+  if (label) return label;
+  if (name === "groq") return "Groq Cloud AI";
+  if (name === "ollama" || name === "local") return "Local AI";
+  if (name === "server" || name === "remote") return "Remote Server AI";
+  if (name === "openai" || name === "cloud") return "Cloud AI";
+  return name || "Local AI";
 }
 
 export function ChatPage() {
@@ -39,7 +49,7 @@ export function ChatPage() {
   const [query, setQuery] = useState("");
   const [retrievalMode, setRetrievalMode] = useState<SearchMode>("hybrid");
   const [inferenceModeOverride, setInferenceModeOverride] = useState<"" | InferenceMode>("");
-  const [allowRemoteForRun, setAllowRemoteForRun] = useState(false);
+  const [keepQueryLocalOnly, setKeepQueryLocalOnly] = useState(false);
   const [useStreaming, setUseStreaming] = useState(true);
   const [settingsSnapshot, setSettingsSnapshot] = useState<AISettingsResponse | null>(null);
   const [sourceId, setSourceId] = useState("");
@@ -49,9 +59,10 @@ export function ChatPage() {
   const [sending, setSending] = useState(false);
   const [runState, setRunState] = useState<StreamRunState>("idle");
   const [statusLabel, setStatusLabel] = useState<string>("");
+  const [activeProviderLabel, setActiveProviderLabel] = useState<string>("Local AI");
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [streamingText, setStreamingText] = useState("");
-  const [streamingProvider, setStreamingProvider] = useState<string | null>(null);
+  const [streamingProviderLabel, setStreamingProviderLabel] = useState<string | null>(null);
   const [streamingModel, setStreamingModel] = useState<string | null>(null);
   const [streamingCitations, setStreamingCitations] = useState<CitationItem[]>([]);
   const [lastSubmittedQuery, setLastSubmittedQuery] = useState<string | null>(null);
@@ -65,7 +76,12 @@ export function ChatPage() {
       .getSettings()
       .then((cfg) => {
         setSettingsSnapshot(cfg);
-        setAllowRemoteForRun(cfg.cloud_consent_granted);
+        const mode = normalizeSettingMode(cfg.ai_mode);
+        if (mode === "cloud" && cfg.cloud_consent_granted) {
+          setActiveProviderLabel("Groq Cloud AI");
+        } else {
+          setActiveProviderLabel("Local AI");
+        }
       })
       .catch(() => undefined);
   }, [api]);
@@ -91,7 +107,9 @@ export function ChatPage() {
 
   const effectiveMode: InferenceMode =
     inferenceModeOverride || normalizeSettingMode(settingsSnapshot?.ai_mode);
-  const remotePermitted = effectiveMode !== "local" && allowRemoteForRun;
+  const cloudConsentEnabled = Boolean(settingsSnapshot?.cloud_consent_granted);
+  const cloudAllowedForQuery =
+    effectiveMode !== "local" && cloudConsentEnabled && !keepQueryLocalOnly;
 
   const handleNewChat = () => {
     abortRef.current?.abort();
@@ -123,12 +141,10 @@ export function ChatPage() {
     setFallbackNotice(null);
     setStreamingText("");
     setStreamingCitations([]);
-    setStreamingProvider(null);
+    setStreamingProviderLabel(null);
     setStreamingModel(null);
     setRunState("streaming");
-    setStatusLabel(
-      `Retrieving indexed evidence (${effectiveMode.toUpperCase()} mode)...`
-    );
+    setStatusLabel(`Retrieving indexed evidence (${effectiveMode.toUpperCase()} mode)...`);
 
     const optimisticUserMsg: MessageItem = {
       id: `pending-user-${Date.now()}`,
@@ -144,27 +160,30 @@ export function ChatPage() {
     };
     setMessages((prev) => [...prev, optimisticUserMsg]);
 
+    // Never send allow_remote: true from frontend; only pass allow_remote: false when user restricts query locally
+    const allowRemoteParam = keepQueryLocalOnly ? false : undefined;
+
     if (!useStreaming) {
       try {
         const res = await api.generateInference({
           query: trimmed,
           mode: effectiveMode,
           stream: false,
-          allow_remote: remotePermitted,
+          ...(allowRemoteParam !== undefined ? { allow_remote: allowRemoteParam } : {}),
           conversation_id: activeConversationId,
           retrieval_mode: retrievalMode,
           top_k: 5,
           filters: sourceId ? { source_ids: [sourceId] } : undefined,
         });
+        const provLabel = formatProviderName(res.provider_name || res.provider, res.provider_label);
+        setActiveProviderLabel(provLabel);
         setActiveConversationId(res.conversation_id);
         setQuery("");
         if (res.fallback_used && res.fallback_notice) {
           setFallbackNotice(res.fallback_notice);
         }
         setRunState("completed");
-        setStatusLabel(
-          `Completed via ${res.provider === "server" ? "Remote Server" : res.provider === "local" ? "Local Ollama" : "Grounding Guard"} (${res.total_time_ms} ms)`
-        );
+        setStatusLabel(`Completed via ${provLabel} (${res.total_time_ms} ms)`);
         const detail = await api.getConversation(res.conversation_id);
         setMessages(detail.messages);
       } catch (err) {
@@ -189,7 +208,7 @@ export function ChatPage() {
           query: trimmed,
           mode: effectiveMode,
           stream: true,
-          allow_remote: remotePermitted,
+          ...(allowRemoteParam !== undefined ? { allow_remote: allowRemoteParam } : {}),
           conversation_id: activeConversationId,
           retrieval_mode: retrievalMode,
           top_k: 5,
@@ -199,19 +218,15 @@ export function ChatPage() {
           onMeta: (meta) => {
             resolvedConvId = meta.conversation_id;
             setActiveConversationId(meta.conversation_id);
-            setStreamingProvider(meta.provider);
+            const label = formatProviderName(meta.provider_name || meta.provider, meta.provider_label);
+            setStreamingProviderLabel(label);
+            setActiveProviderLabel(label);
             setStreamingModel(meta.model);
             if (meta.fallback_used && meta.fallback_notice) {
               setFallbackNotice(meta.fallback_notice);
             }
-            const provText =
-              meta.provider === "server"
-                ? "Remote Server"
-                : meta.provider === "local"
-                  ? "Local Ollama"
-                  : "Grounding Check";
             setStatusLabel(
-              `Generating via ${provText}${meta.model ? ` (${meta.model})` : ""} · Retrieval ${meta.retrieval_ms} ms`
+              `Generating via ${label}${meta.model ? ` (${meta.model})` : ""} · Retrieval ${meta.retrieval_ms} ms`
             );
           },
           onToken: (text) => {
@@ -224,16 +239,21 @@ export function ChatPage() {
             streamFinished = true;
             resolvedConvId = done.conversation_id;
             setActiveConversationId(done.conversation_id);
+            const label = formatProviderName(done.provider_name || done.provider, done.provider_label);
+            setActiveProviderLabel(label);
             setRunState("completed");
             const tpsText = done.tokens_per_second ? ` · ${done.tokens_per_second} tok/s` : "";
-            setStatusLabel(`Completed (${done.total_time_ms} ms${tpsText})`);
+            setStatusLabel(`Completed via ${label} (${done.total_time_ms} ms${tpsText})`);
             setQuery("");
           },
           onInterrupted: (ev) => {
             streamInterrupted = true;
             setRunState("interrupted");
             setStatusLabel(ev.message || "Response interrupted mid-stream.");
-            setError(ev.message || "Streaming connection interrupted. Partial answer preserved; retry below.");
+            setError(
+              ev.message ||
+                "Streaming connection interrupted. Partial answer preserved; retry below."
+            );
           },
           onError: (msg) => {
             setRunState("failed");
@@ -276,19 +296,19 @@ export function ChatPage() {
         <div>
           <h2 className="text-2xl font-bold">Grounded RAG Chat</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Dual-mode local &amp; secure server inference with clickable citations and prompt-injection defense.
+            Active Provider: <strong>{activeProviderLabel}</strong> · Document-grounded citations with prompt-injection defense.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
-              remotePermitted
+              cloudAllowedForQuery
                 ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                 : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
             }`}
           >
             <Shield className="h-3.5 w-3.5" />
-            {remotePermitted ? "Remote Permitted" : "Local Processing Only"}
+            {cloudAllowedForQuery ? "Cloud Permitted (Settings)" : "Local Processing Only"}
           </span>
           <button
             type="button"
@@ -311,9 +331,10 @@ export function ChatPage() {
           <option value="">
             AI Mode: Settings ({normalizeSettingMode(settingsSnapshot?.ai_mode).toUpperCase()})
           </option>
+          <option value="auto">AI Mode: Automatic (Local First)</option>
           <option value="local">AI Mode: Local AI (Ollama)</option>
-          <option value="server">AI Mode: Server AI (Remote HTTPS)</option>
-          <option value="auto">AI Mode: Automatic</option>
+          <option value="cloud">AI Mode: Groq Cloud AI (Consent Req.)</option>
+          <option value="server">AI Mode: Remote Server AI</option>
         </select>
 
         <select
@@ -344,11 +365,11 @@ export function ChatPage() {
         <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900">
           <input
             type="checkbox"
-            checked={allowRemoteForRun}
-            onChange={(e) => setAllowRemoteForRun(e.target.checked)}
+            checked={keepQueryLocalOnly}
+            onChange={(e) => setKeepQueryLocalOnly(e.target.checked)}
             disabled={effectiveMode === "local"}
           />
-          <span>Allow Remote</span>
+          <span>Local Only Query</span>
         </label>
 
         <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900">
@@ -396,7 +417,7 @@ export function ChatPage() {
                   {msg.role === "assistant" && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
                       <span>
-                        {msg.provider_name || "assistant"}
+                        {formatProviderName(msg.provider_name)}
                         {msg.model_name ? ` (${msg.model_name})` : ""}
                       </span>
                       {msg.latency_ms !== null && <span>· {msg.latency_ms} ms</span>}
@@ -429,11 +450,7 @@ export function ChatPage() {
                   </p>
                   <div className="mt-2 flex items-center gap-2 border-t border-slate-200/70 pt-2 text-[11px] text-slate-500 dark:border-slate-800">
                     <span>
-                      {streamingProvider === "server"
-                        ? "Remote Server"
-                        : streamingProvider === "local"
-                          ? "Local Ollama"
-                          : "Preparing"}
+                      {streamingProviderLabel || activeProviderLabel}
                       {streamingModel ? ` (${streamingModel})` : ""}
                     </span>
                     <span>· {runState === "interrupted" ? "Interrupted" : "Streaming"}</span>

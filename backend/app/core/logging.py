@@ -5,7 +5,7 @@ import re
 import sys
 
 _SECRET_PATTERN = re.compile(
-    r"(Bearer\s+[A-Za-z0-9\-._~+/]+=*|sk-[A-Za-z0-9\-_]{10,}|postgresql\+psycopg://[^:]+:[^@]+@)",
+    r"(Bearer\s+[A-Za-z0-9\-._~+/]+=*|sk-[A-Za-z0-9\-_]{10,}|gsk_[A-Za-z0-9\-_]{10,}|postgresql\+psycopg://[^:]+:[^@]+@)",
     re.IGNORECASE,
 )
 

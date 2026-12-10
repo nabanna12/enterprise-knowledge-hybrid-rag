@@ -1,23 +1,51 @@
-"""Authenticated AI provider settings, consent management, and provider health endpoints."""
+"""Authenticated AI provider settings, consent management, Windows Credential Manager secrets, and health endpoints."""
+
+from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Query
 
 from app.api.dependencies import AppSettings, DbSession, LocalAuthToken
 from app.config import get_settings
 from app.core.exceptions import AppError, CloudConsentError, ProviderUnavailableError
+from app.core.provider_state import load_cloud_provider_state, update_cloud_provider_state
+from app.core.secrets import (
+    SecretStorageError,
+    delete_provider_api_key,
+    get_secret_storage_status,
+    has_provider_api_key,
+    save_provider_api_key,
+)
 from app.models.operations import ModelConfig
 from app.repositories.operations import AuditLogRepository, ModelConfigRepository
 from app.schemas.settings import (
     AISettingsResponse,
     AISettingsUpdateRequest,
+    CloudConnectionTestResponse,
+    CloudModelInfoSchema,
+    CloudModelsListResponse,
+    GroqApiKeySaveRequest,
+    GroqApiKeyStatusResponse,
+    LocalConnectionTestResponse,
     ProviderHealthResponse,
     ProvidersStatusResponse,
+    SecretStorageStatusResponse,
 )
+from app.services.ai_providers.base import AIProviderAuthError, AIProviderError
+from app.services.ai_providers.groq_provider import GroqProvider
 from app.services.ai_providers.ollama_provider import OllamaProvider
 from app.services.ai_providers.openai_provider import OpenAIProvider
 from app.services.ai_providers.remote_provider import RemoteFastAPIProvider
 
 router = APIRouter(prefix="/settings", tags=["AI Settings"])
+
+
+def _resolve_effective_groq_model(cfg: ModelConfig) -> str:
+    settings = get_settings()
+    candidate = (cfg.cloud_llm_model or "").strip()
+    if not candidate or candidate.startswith("gpt-"):
+        return settings.GROQ_MODEL
+    return candidate
 
 
 def _collect_provider_status(
@@ -44,6 +72,15 @@ def _collect_provider_status(
     )
     remote_health = remote.health_check(verify_remote=verify_openai_remote)
 
+    state = load_cloud_provider_state()
+    groq = GroqProvider(
+        base_url=state.groq_base_url,
+        model_name=_resolve_effective_groq_model(cfg),
+        consent_granted=bool(cfg.cloud_consent_granted),
+        enabled=state.groq_enabled,
+    )
+    groq_health = groq.health_check(verify_remote=False)
+
     return ProvidersStatusResponse(
         ollama=ProviderHealthResponse(
             provider_name=ollama_health.provider_name,
@@ -57,6 +94,12 @@ def _collect_provider_status(
             model_name=openai_health.model_name,
             detail=openai_health.detail,
         ),
+        groq=ProviderHealthResponse(
+            provider_name=groq_health.provider_name,
+            available=groq_health.available,
+            model_name=groq_health.model_name,
+            detail=groq_health.detail,
+        ),
         remote_server=ProviderHealthResponse(
             provider_name=remote_health.provider_name,
             available=remote_health.available,
@@ -67,6 +110,25 @@ def _collect_provider_status(
     )
 
 
+def _safe_groq_key_status() -> tuple[bool, SecretStorageStatusResponse]:
+    storage = get_secret_storage_status()
+    storage_schema = SecretStorageStatusResponse(
+        available=storage.available,
+        backend_name=storage.backend_name,
+        detail=storage.detail,
+    )
+    if not storage.available:
+        return False, storage_schema
+    try:
+        return has_provider_api_key("groq"), storage_schema
+    except SecretStorageError as exc:
+        return False, SecretStorageStatusResponse(
+            available=False,
+            backend_name="unavailable",
+            detail=exc.message,
+        )
+
+
 def _serialize_settings(
     cfg: ModelConfig,
     *,
@@ -75,12 +137,30 @@ def _serialize_settings(
 ) -> AISettingsResponse:
     settings = get_settings()
     providers = _collect_provider_status(cfg, verify_openai_remote=verify_openai_remote)
+    state = load_cloud_provider_state()
+    groq_key_configured, storage_schema = _safe_groq_key_status()
+
+    last_test = None
+    if state.last_test_ok is not None or state.last_test_detail is not None:
+        last_test = {
+            "ok": state.last_test_ok,
+            "detail": state.last_test_detail,
+            "tested_at": state.last_test_at,
+        }
+
     return AISettingsResponse(
         ai_mode=cfg.ai_mode,  # type: ignore[arg-type]
+        cloud_provider=state.cloud_provider,  # type: ignore[arg-type]
         local_llm_model=cfg.local_llm_model,
         cloud_llm_model=cfg.cloud_llm_model,
         cloud_consent_granted=cfg.cloud_consent_granted,
         openai_key_configured=openai_key_configured,
+        groq_base_url=state.groq_base_url,
+        groq_model=_resolve_effective_groq_model(cfg),
+        groq_enabled=state.groq_enabled,
+        groq_key_configured=groq_key_configured,
+        secret_storage=storage_schema,
+        last_cloud_test=last_test,
         remote_server_configured=bool(
             settings.REMOTE_LLM_BASE_URL.strip() and settings.REMOTE_LLM_API_KEY.strip()
         ),
@@ -116,18 +196,35 @@ def update_ai_settings(
     settings: AppSettings,
     _: LocalAuthToken,
 ) -> AISettingsResponse:
-    """Update AI routing mode, model selection, chunking defaults, or cloud consent."""
+    """Update AI routing mode, provider, model selection, chunking defaults, or cloud consent."""
     repo = ModelConfigRepository(db)
     cfg = repo.get_or_create_active()
 
     updates = payload.model_dump(exclude_unset=True)
-    for text_field in ("local_llm_model", "cloud_llm_model"):
+    for text_field in ("local_llm_model", "cloud_llm_model", "groq_model", "groq_base_url"):
         if text_field in updates and updates[text_field] is not None:
             cleaned = updates[text_field].strip()
             if not cleaned:
                 raise AppError(f"Field '{text_field}' cannot be empty.")
             updates[text_field] = cleaned
 
+    if "groq_base_url" in updates and updates["groq_base_url"] is not None:
+        parsed = urlparse(updates["groq_base_url"])
+        if parsed.scheme.lower() != "https" or not parsed.netloc:
+            raise AppError("groq_base_url must be a valid HTTPS URL (e.g. https://api.groq.com/openai/v1).")
+        updates["groq_base_url"] = updates["groq_base_url"].rstrip("/")
+
+    # Persist non-secret Groq provider preferences outside SQL secrets
+    state_updates: dict = {}
+    for key in ("cloud_provider", "groq_base_url", "groq_enabled"):
+        if key in updates:
+            state_updates[key] = updates.pop(key)
+
+    if "groq_model" in updates:
+        updates["cloud_llm_model"] = updates.pop("groq_model")
+
+    current_state = load_cloud_provider_state()
+    next_provider = state_updates.get("cloud_provider", current_state.cloud_provider)
     next_mode = updates.get("ai_mode", cfg.ai_mode)
     next_consent = updates.get("cloud_consent_granted", cfg.cloud_consent_granted)
     next_chunk_size = updates.get("chunk_size_tokens", cfg.chunk_size_tokens)
@@ -137,15 +234,25 @@ def update_ai_settings(
         raise AppError("chunk_overlap_tokens must be strictly less than chunk_size_tokens.")
 
     key_configured = bool(settings.OPENAI_API_KEY.strip())
+    groq_key_configured, _ = _safe_groq_key_status()
     remote_configured = bool(
         settings.REMOTE_LLM_BASE_URL.strip() and settings.REMOTE_LLM_API_KEY.strip()
     )
-    if next_mode == "cloud_only":
+
+    if next_mode in ("cloud", "cloud_only"):
         if not next_consent:
             raise CloudConsentError(
-                "Cannot switch to 'cloud_only' mode without granting explicit cloud consent."
+                f"Cannot switch to '{next_mode}' mode without granting explicit cloud consent."
             )
-        if not key_configured:
+        if next_provider == "groq" and groq_key_configured:
+            pass
+        elif next_mode == "cloud_only" and key_configured:
+            pass
+        elif next_provider == "groq":
+            raise ProviderUnavailableError(
+                "Cannot switch to Cloud AI mode until a valid Groq API key is saved in Settings."
+            )
+        else:
             raise ProviderUnavailableError(
                 "Cannot switch to 'cloud_only' mode because OPENAI_API_KEY is not configured."
             )
@@ -160,14 +267,18 @@ def update_ai_settings(
             )
 
     prev_consent = cfg.cloud_consent_granted
-    cfg = repo.update(cfg, **updates)
+    if updates:
+        cfg = repo.update(cfg, **updates)
+    if state_updates:
+        update_cloud_provider_state(**state_updates)
 
+    audit_details = {**updates, **state_updates}
     audit_repo = AuditLogRepository(db)
     audit_repo.record(
         action="settings.updated",
         resource_type="model_config",
         resource_id=str(cfg.id),
-        details=updates,
+        details=audit_details,
     )
     if "cloud_consent_granted" in updates and updates["cloud_consent_granted"] != prev_consent:
         audit_repo.record(
@@ -186,6 +297,167 @@ def get_providers_health(
     _: LocalAuthToken,
     verify_openai_remote: bool = Query(default=False),
 ) -> ProvidersStatusResponse:
-    """Return live availability for local Ollama (with model list) and OpenAI configuration."""
+    """Return live availability for local Ollama, Groq Cloud, OpenAI, and Remote Server."""
     cfg = ModelConfigRepository(db).get_or_create_active()
     return _collect_provider_status(cfg, verify_openai_remote=verify_openai_remote)
+
+
+@router.put("/providers/groq/api-key", response_model=GroqApiKeyStatusResponse)
+def save_groq_api_key(
+    payload: GroqApiKeySaveRequest,
+    db: DbSession,
+    _: LocalAuthToken,
+) -> GroqApiKeyStatusResponse:
+    """Save the Groq API key strictly inside Windows Credential Manager (never returns the key)."""
+    save_provider_api_key("groq", payload.api_key)
+    storage = get_secret_storage_status()
+    cfg = ModelConfigRepository(db).get_or_create_active()
+    AuditLogRepository(db).record(
+        action="settings.groq_api_key_saved",
+        resource_type="model_config",
+        resource_id=str(cfg.id),
+        details={"storage_backend": storage.backend_name},
+    )
+    return GroqApiKeyStatusResponse(
+        configured=True,
+        secret_storage=SecretStorageStatusResponse(
+            available=storage.available,
+            backend_name=storage.backend_name,
+            detail=storage.detail,
+        ),
+        detail="Groq API key saved securely in OS Credential Manager.",
+    )
+
+
+@router.delete("/providers/groq/api-key", response_model=GroqApiKeyStatusResponse)
+def remove_groq_api_key(
+    db: DbSession,
+    _: LocalAuthToken,
+) -> GroqApiKeyStatusResponse:
+    """Remove the Groq API key from Windows Credential Manager."""
+    removed = delete_provider_api_key("groq")
+    update_cloud_provider_state(
+        groq_enabled=False,
+        last_test_ok=None,
+        last_test_detail=None,
+        last_test_at=None,
+    )
+    storage = get_secret_storage_status()
+    cfg = ModelConfigRepository(db).get_or_create_active()
+    AuditLogRepository(db).record(
+        action="settings.groq_api_key_removed",
+        resource_type="model_config",
+        resource_id=str(cfg.id),
+        details={"removed": removed},
+    )
+    return GroqApiKeyStatusResponse(
+        configured=False,
+        secret_storage=SecretStorageStatusResponse(
+            available=storage.available,
+            backend_name=storage.backend_name,
+            detail=storage.detail,
+        ),
+        detail="Groq API key removed from OS Credential Manager."
+        if removed
+        else "No Groq API key was stored.",
+    )
+
+
+@router.post("/providers/groq/test", response_model=CloudConnectionTestResponse)
+def test_groq_connection(
+    db: DbSession,
+    _: LocalAuthToken,
+) -> CloudConnectionTestResponse:
+    """Probe Groq /models using stored credentials (does not expose key or alter consent)."""
+    cfg = ModelConfigRepository(db).get_or_create_active()
+    state = load_cloud_provider_state()
+    groq = GroqProvider(
+        base_url=state.groq_base_url,
+        model_name=_resolve_effective_groq_model(cfg),
+        consent_granted=bool(cfg.cloud_consent_granted),
+        enabled=state.groq_enabled,
+    )
+    result = groq.test_connection()
+    tested_at = datetime.now(timezone.utc).isoformat()
+    model_ids = [m.id for m in (result.models or [])]
+    update_cloud_provider_state(
+        last_test_ok=result.ok,
+        last_test_detail=result.detail,
+        last_test_at=tested_at,
+        **(
+            {"last_fetched_models": model_ids}
+            if model_ids
+            else {}
+        ),
+    )
+    AuditLogRepository(db).record(
+        action="settings.groq_connection_tested",
+        resource_type="model_config",
+        resource_id=str(cfg.id),
+        status="success" if result.ok else "failed",
+        details={"ok": result.ok, "model_count": result.model_count},
+    )
+    return CloudConnectionTestResponse(
+        provider="groq",
+        ok=result.ok,
+        detail=result.detail,
+        model_count=result.model_count,
+        configured_model_available=result.configured_model_available,
+        tested_at=tested_at,
+    )
+
+
+@router.get("/providers/groq/models", response_model=CloudModelsListResponse)
+def fetch_groq_models(
+    db: DbSession,
+    _: LocalAuthToken,
+) -> CloudModelsListResponse:
+    """Discover available Groq models from GET /models using the stored key."""
+    cfg = ModelConfigRepository(db).get_or_create_active()
+    state = load_cloud_provider_state()
+    groq = GroqProvider(
+        base_url=state.groq_base_url,
+        model_name=_resolve_effective_groq_model(cfg),
+        consent_granted=bool(cfg.cloud_consent_granted),
+        enabled=state.groq_enabled,
+    )
+    try:
+        models = groq.list_models()
+    except AIProviderAuthError as exc:
+        raise ProviderUnavailableError(str(exc)) from exc
+    except AIProviderError as exc:
+        raise ProviderUnavailableError(str(exc)) from exc
+
+    update_cloud_provider_state(last_fetched_models=[m.id for m in models])
+    return CloudModelsListResponse(
+        provider="groq",
+        models=[
+            CloudModelInfoSchema(
+                id=m.id,
+                owned_by=m.owned_by,
+                context_window=m.context_window,
+            )
+            for m in models
+        ],
+    )
+
+
+@router.post("/providers/ollama/test", response_model=LocalConnectionTestResponse)
+def test_ollama_connection(
+    db: DbSession,
+    _: LocalAuthToken,
+) -> LocalConnectionTestResponse:
+    """Test local Ollama connectivity and return installed local model inventory."""
+    cfg = ModelConfigRepository(db).get_or_create_active()
+    ollama = OllamaProvider(model_name=cfg.local_llm_model)
+    health = ollama.health_check()
+    try:
+        installed = ollama.list_local_models()
+    except Exception:
+        installed = []
+    return LocalConnectionTestResponse(
+        ok=health.available,
+        model_name=health.model_name,
+        detail=health.detail,
+        installed_models=installed,
+    )

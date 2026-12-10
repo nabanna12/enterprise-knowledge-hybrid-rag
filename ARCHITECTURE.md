@@ -2,7 +2,7 @@
 
 ## 1. High-Level Architectural Overview
 
-Enterprise Knowledge AI is a **local-first Windows desktop knowledge assistant** built with a decoupled desktop frontend (**Tauri 2 + React + TypeScript**) communicating over authenticated `127.0.0.1` HTTP APIs with a **Python 3.12 FastAPI backend**, backed by **PostgreSQL + pgvector** (relational metadata, Full-Text Search, and dense vector similarity), **Redis** (task queue & job state), **Celery** (asynchronous ingestion & re-indexing), **Watchdog** (real-time file monitoring), and pluggable **AI Providers** (**Ollama** local inference by default, **OpenAI** cloud inference only with explicit user consent).
+Enterprise Knowledge AI is a **local-first Windows desktop knowledge assistant** built with a decoupled desktop frontend (**Tauri 2 + React + TypeScript**) communicating over authenticated `127.0.0.1` HTTP APIs with a **Python 3.12 FastAPI backend**, backed by **PostgreSQL + pgvector** (relational metadata, Full-Text Search, and dense vector similarity), **Redis** (task queue & job state), **Celery** (asynchronous ingestion & re-indexing), **Watchdog** (real-time file monitoring), and pluggable **AI Providers** (**Ollama** local inference by default, **Groq Cloud API** / **RemoteFastAPIProvider** / **OpenAI** only when explicitly consented, with API keys stored exclusively inside **Windows Credential Manager** via `keyring`).
 
 ```text
 +-------------------------------------------------------------------------+
@@ -71,11 +71,12 @@ Enterprise Knowledge AI is a **local-first Windows desktop knowledge assistant**
 5. **Cross-Encoder Reranking:** `cross-encoder/ms-marco-MiniLM-L-6-v2` scores top candidate pairs `(query, chunk)` for final precision.
 6. **RAG Grounding & Refusal:** Builds cited context with filename + page number; refuses/discloses insufficient evidence when similarity/rerank scores or context coverage are inadequate.
 
-### 2.5 Hybrid AI Provider Layer (`services/ai_providers/`)
-- Common abstract interface (`BaseAIProvider`) with health checks, timeouts, and token/usage tracking.
-- **`local_only` (Default):** Calls local Ollama (`http://127.0.0.1:11434`, `llama3.2:latest`). Zero external network calls.
-- **`cloud_only`:** Calls OpenAI API (`OPENAI_API_KEY` stored securely on backend, never exposed to frontend) only when explicitly configured.
-- **`hybrid`:** Defaults to Ollama; routes to OpenAI only when explicitly permitted by user consent & mode configuration.
+### 2.5 Hybrid AI Provider Layer (`services/ai_providers/`, `services/inference/`, `core/secrets.py`)
+- Common abstract interface (`BaseAIProvider`) with health checks, NDJSON/SSE streaming, timeouts, circuit breaking, and token/usage tracking.
+- **OS-Native Secret Storage (`core/secrets.py`):** API keys saved from Settings are stored exclusively in **Windows Credential Manager** (`keyring` `WinVaultKeyring`), retrieved only inside the backend process, masked from logs, never stored in PostgreSQL plaintext or frontend storage, and never fall back silently to plaintext.
+- **`local` / `local_only`:** Calls local Ollama (`http://127.0.0.1:11434`, `llama3.2:latest`). Zero external network calls.
+- **`cloud` / `cloud_only` / `server`:** Calls **Groq Cloud API** (`https://api.groq.com/openai/v1` via OpenAI-compatible JSON over HTTPS with model discovery & connection testing), `RemoteFastAPIProvider`, or OpenAI only when an API key is configured **and** persisted `cloud_consent_granted` is explicitly enabled (API request overrides like `allow_remote=true` cannot bypass persisted consent).
+- **`auto` / `hybrid`:** Checks Ollama availability + `CapabilityDetectionService` host RAM/CPU/GPU suitability, runs locally when suitable, and falls back cleanly before the first streamed token only when `cloud_consent_granted` is enabled. Never switches providers mid-stream after tokens have been yielded.
 
 ### 2.6 Background Processing & Windows Compatibility (`workers/`, `monitoring/`)
 - **Development Stack:** Docker Compose runs `pgvector/pgvector:pg16` and `redis:7-alpine`. FastAPI and the Celery worker run locally in Python 3.12 `.venv`.

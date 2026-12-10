@@ -127,7 +127,7 @@ def test_auto_mode_switches_to_server_when_model_unsuitable_if_permitted(
                 ai_mode="auto",
                 local_llm_model="llama3:70b",
                 cloud_llm_model="remote-default",
-                cloud_consent_granted=False,
+                cloud_consent_granted=True,
             )
         ),
     )

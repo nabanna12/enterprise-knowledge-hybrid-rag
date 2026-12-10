@@ -1,7 +1,7 @@
 # Test Report
 
 **Project:** Enterprise Knowledge AI  
-**Last Updated:** 2026-12-09  
+**Last Updated:** 2026-12-10  
 
 ## Summary by Test Category
 
@@ -19,6 +19,23 @@
 - **Phase 10 Security, Performance & Live E2E Acceptance Suites:** **5/5 Security & Performance tests PASSED** (`test_phase10_security.py` 4/4, `test_phase10_performance.py` 1/1), **1/1 Live Uvicorn + Celery `--pool=solo` + Ollama Multi-Format E2E PASSED** (`test_phase10_e2e.py`), **1/1 Live Unmocked React UI-to-Backend E2E PASSED** (`desktop/src/test/live_e2e.test.tsx`) -> **59/59** total backend `pytest` suite passing in `190.80s`.
 - **Phase 11 Windows Packaging, NSIS Installer & Launcher Verification:** **PASSED** (`enterprise-knowledge-ai-desktop.exe` `9,751,552` bytes, `Enterprise Knowledge AI_0.1.0_x64-setup.exe` `2,143,687` bytes, PowerShell AST syntax check, and live `start-enterprise-knowledge-ai.ps1 -NoDesktop` -> `/api/v1/health` `ok` -> `stop-enterprise-knowledge-ai.ps1` roundtrip).
 - **Dual-Mode Local & Server LLM Inference Upgrade (Phases 1–8):** **PASSED** — Backend `pytest -v`: **77/77 PASSED** (`200.38s`, including 18 new unit/matrix tests across `test_unit_phase2_dual_inference.py`, `test_unit_phase3_capabilities_and_modes.py`, `test_unit_phase4_reliability_telemetry_routes.py`, `test_unit_phase7_dual_inference_matrix.py`, plus all existing integration/security/performance/E2E tests); Desktop Vitest: **6/6 PASSED** (`5/5` mocked UI unit tests + `1/1` live UI -> FastAPI SSE -> PostgreSQL -> Ollama E2E); Rebuilt `enterprise-knowledge-ai-desktop.exe` (`9,751,040` bytes) and `Enterprise Knowledge AI_0.1.0_x64-setup.exe` (`2,151,227` bytes / `2.05 MiB`).
+- **Groq Cloud API, Windows Credential Manager & Hybrid Routing Upgrade (2026-12-10):** **PASSED** — Backend `pytest -v`: **86/86 PASSED** (`166.35s`, including 9 new mocked Groq/Keyring/Security/Router tests in `test_unit_groq_and_secrets.py`, live Windows `WinVaultKeyring` set/get/delete verification, and all existing integration/security/performance/E2E suites); Desktop `typecheck` + Vitest **7/7 PASSED** (`6/6` mocked unit tests + `1/1` live UI-to-backend E2E in `19.68s`); Rebuilt `enterprise-knowledge-ai-desktop.exe` (`9,753,088` bytes) and `Enterprise Knowledge AI_0.1.0_x64-setup.exe` (`2,152,649` bytes / `2.05 MiB`); Live Windows launcher `start-enterprise-knowledge-ai.ps1 -NoDesktop` -> `/api/v1/health`, `/api/v1/settings`, `/api/v1/inference/capabilities` -> `stop-enterprise-knowledge-ai.ps1` **PASSED**.
+
+---
+
+## Groq Cloud API & Keyring Verification Log (2026-12-10)
+
+1. **Windows Credential Manager (`keyring==25.6.0` / `WinVaultKeyring`):**
+   - Verified live roundtrip (`set_password` -> `get_password` -> `delete_password`) against Windows Credential Manager on Windows 11.
+   - Unit test confirmed plaintext fallback is blocked (`SecretStorageError` HTTP `503`) if keyring points to a fail/null backend, and `gsk_...` tokens are masked by `SecretRedactionFilter`.
+2. **Backend Complete Suite (`backend/.venv/Scripts/python.exe -m pytest -v`):**
+   - **86/86 PASSED** in `166.35s` (`test_unit_groq_and_secrets.py` 9/9 passed covering Groq `/models`, single-shot, SSE streaming with `x_groq.usage`, payload checks excluding `logprobs`/AES-GCM, HTTP `401`/`403`/`429`/`500`, timeout, empty completion, malformed SSE, `401` route auth, `allow_remote=true` consent-bypass prevention, `local` isolation, `auto` fallback + citations, and pre-first-token-only streaming fallback).
+3. **Desktop Typecheck, Vitest & Live UI E2E (`npm run typecheck; npm run test; npm run build`):**
+   - `tsc --noEmit` Exit `0`; Vitest **7/7 PASSED** in `19.68s` (`src/test/app.test.tsx` `6/6` including full Groq API key save/mask/test/fetch-models/consent/mode-switch/removal/Chat badge workflow + `src/test/live_e2e.test.tsx` `1/1` against live Uvicorn + Postgres + Ollama); Vite bundle built in `4.93s`.
+4. **Windows Packaging & Live Launcher Roundtrip:**
+   - `npm run tauri build -- --bundles nsis` -> Exit `0` (`2m 17s`); built `enterprise-knowledge-ai-desktop.exe` (`9,753,088` bytes) and `Enterprise Knowledge AI_0.1.0_x64-setup.exe` (`2,152,649` bytes).
+   - Verified `.\infrastructure\scripts\start-enterprise-knowledge-ai.ps1 -NoDesktop` -> `GET /api/v1/settings` (`PROVIDER=groq`, `SECRET_BACKEND=WinVaultKeyring`, `CONSENT=False`) + `GET /api/v1/inference/capabilities` (`CAPS_LOCAL_OK=True`, `SUITABLE=True`, `CORES=4`, `RAM_GB=7.89`) -> `.\infrastructure\scripts\stop-enterprise-knowledge-ai.ps1` cleanly stopped PIDs.
+   - *Note:* Live end-to-end requests to `https://api.groq.com` with a user-supplied Groq API key were not executed because no real key is stored by the agent (all Groq HTTP paths were verified with `httpx.MockTransport`).
 
 ---
 

@@ -311,10 +311,11 @@ def test_unified_service_modes_validation_rate_limit_and_streaming_no_duplicate_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert normalize_inference_mode("local_only") == "local"
-    assert normalize_inference_mode("cloud_only") == "server"
+    assert normalize_inference_mode("cloud_only") == "cloud"
+    assert normalize_inference_mode("server") == "server"
     assert normalize_inference_mode("hybrid") == "auto"
 
-    recorded = _patch_rag_dependencies(monkeypatch)
+    recorded = _patch_rag_dependencies(monkeypatch, consent=True)
     db = recorded["db"]
 
     def healthy_ollama(request: httpx.Request) -> httpx.Response:

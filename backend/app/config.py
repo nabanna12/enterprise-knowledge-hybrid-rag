@@ -59,13 +59,22 @@ class Settings(BaseSettings):
     CHUNK_OVERLAP_TOKENS: int = 90
 
     # AI Providers
-    AI_MODE: Literal["local_only", "cloud_only", "hybrid", "local", "server", "auto"] = "local_only"
+    AI_MODE: Literal[
+        "local_only", "cloud_only", "hybrid", "local", "cloud", "server", "auto"
+    ] = "local_only"
+    CLOUD_PROVIDER: Literal["groq", "remote", "openai"] = "groq"
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "llama3.2:latest"
     OLLAMA_TIMEOUT_SECONDS: int = 120
     OLLAMA_KEEP_ALIVE: str = "5m"
     OLLAMA_NUM_CTX: int = 4096
     OLLAMA_NUM_THREAD: int = 0
+
+    # Groq Cloud API (API key stored in Windows Credential Manager via keyring)
+    GROQ_API_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_MODEL: str = "llama-3.1-8b-instant"
+    GROQ_TIMEOUT_SECONDS: int = 60
+    GROQ_ENABLED: bool = False
 
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"

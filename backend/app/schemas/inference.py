@@ -14,7 +14,9 @@ class InferenceGenerateRequest(BaseModel):
     """Unified RAG inference request supporting single-shot and SSE streaming modes."""
 
     query: str = Field(..., min_length=1, max_length=4000)
-    mode: Literal["local", "server", "auto", "local_only", "cloud_only", "hybrid"] | None = None
+    mode: (
+        Literal["local", "cloud", "server", "auto", "local_only", "cloud_only", "hybrid"] | None
+    ) = None
     stream: bool = False
     allow_remote: bool | None = None
     allow_local_fallback: bool = False
@@ -34,8 +36,10 @@ class InferenceGenerateResponse(BaseModel):
 
     request_id: str
     status: Literal["success", "interrupted", "failed"]
-    mode: Literal["local", "server", "auto"]
-    provider: Literal["local", "server", "none"]
+    mode: Literal["local", "cloud", "server", "auto"]
+    provider: Literal["local", "cloud", "server", "none"]
+    provider_name: str | None = None
+    provider_label: str = "Local AI"
     model: str | None
     answer: str
     conversation_id: uuid.UUID
@@ -99,7 +103,7 @@ class CapabilitiesResponse(BaseModel):
 class InferenceDiagnosticsResponse(BaseModel):
     """Non-sensitive inference diagnostics, telemetry, circuit breakers, and privacy posture."""
 
-    active_mode: Literal["local", "server", "auto"]
+    active_mode: Literal["local", "cloud", "server", "auto"]
     privacy_mode: Literal["local_only", "remote_permitted"]
     remote_https_enforced: bool
     remote_payload_encryption_enabled: bool

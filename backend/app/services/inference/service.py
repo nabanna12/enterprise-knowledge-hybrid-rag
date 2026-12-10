@@ -18,6 +18,7 @@ from app.core.exceptions import (
     ProviderUnavailableError,
     ResourceNotFoundError,
 )
+from app.core.provider_state import load_cloud_provider_state
 from app.repositories.chat import ConversationRepository
 from app.repositories.operations import AuditLogRepository, ModelConfigRepository
 from app.services.ai_providers.base import (
@@ -29,6 +30,7 @@ from app.services.ai_providers.base import (
     GenerationResult,
     StreamChunk,
 )
+from app.services.ai_providers.groq_provider import GroqProvider
 from app.services.ai_providers.ollama_provider import OllamaProvider
 from app.services.ai_providers.remote_provider import RemoteFastAPIProvider
 from app.services.inference.capabilities import CapabilityDetectionService
@@ -44,8 +46,8 @@ from app.services.retrieval.models import RetrievalFilters, RetrievedChunk
 
 logger = logging.getLogger(__name__)
 
-CanonicalMode = Literal["local", "server", "auto"]
-SUPPORTED_MODES = {"local", "local_only", "server", "cloud_only", "auto", "hybrid"}
+CanonicalMode = Literal["local", "cloud", "server", "auto"]
+SUPPORTED_MODES = {"local", "local_only", "cloud", "cloud_only", "server", "auto", "hybrid"}
 
 INSUFFICIENT_EVIDENCE_ANSWER = (
     "There is insufficient supporting evidence in your indexed documents to answer that question reliably. "
@@ -68,16 +70,18 @@ class InferenceValidationError(AppError):
 
 
 def normalize_inference_mode(mode: str | None) -> CanonicalMode:
-    """Map canonical and legacy AI mode labels onto local | server | auto."""
+    """Map canonical and legacy AI mode labels onto local | cloud | server | auto."""
     raw = (mode or "auto").strip().lower()
     if raw in ("local", "local_only"):
         return "local"
-    if raw in ("server", "cloud_only"):
+    if raw in ("cloud", "cloud_only"):
+        return "cloud"
+    if raw == "server":
         return "server"
     if raw in ("auto", "hybrid"):
         return "auto"
     raise InferenceValidationError(
-        f"Unsupported inference mode '{mode}'. Expected 'local', 'server', or 'auto'."
+        f"Unsupported inference mode '{mode}'. Expected 'local', 'cloud', 'server', or 'auto'."
     )
 
 
@@ -166,7 +170,9 @@ class UnifiedInferenceResult:
     request_id: str
     status: Literal["success", "interrupted", "failed"]
     mode: CanonicalMode
-    provider: Literal["local", "server", "none"]
+    provider: Literal["local", "cloud", "server", "none"]
+    provider_name: str | None
+    provider_label: str
     model: str | None
     answer: str
     conversation_id: uuid.UUID
@@ -215,12 +221,26 @@ def _citation_dicts_from_hits(hits: list[RetrievedChunk]) -> list[dict[str, Any]
     return rows
 
 
-def _public_provider_label(provider_name: str | None) -> Literal["local", "server", "none"]:
+def _public_provider_label(provider_name: str | None) -> Literal["local", "cloud", "server", "none"]:
     if provider_name in ("ollama", "local"):
         return "local"
-    if provider_name in ("server", "remote", "openai", "cloud"):
+    if provider_name in ("groq", "openai", "cloud"):
+        return "cloud"
+    if provider_name in ("server", "remote"):
         return "server"
     return "none"
+
+
+def _human_provider_label(provider_name: str | None) -> str:
+    if provider_name in ("ollama", "local"):
+        return "Local AI"
+    if provider_name == "groq":
+        return "Groq Cloud AI"
+    if provider_name in ("openai", "cloud"):
+        return "Cloud AI"
+    if provider_name in ("server", "remote"):
+        return "Remote Server AI"
+    return "Grounding Guard"
 
 
 _UNSET = object()
@@ -234,6 +254,7 @@ class UnifiedInferenceService:
         *,
         ollama_provider: OllamaProvider | None = None,
         remote_provider: RemoteFastAPIProvider | None = None,
+        groq_provider: GroqProvider | None = None,
         embedder: Any | None = None,
         reranker: Any | None = None,
         rate_limiter: InferenceRateLimiter | None = None,
@@ -244,6 +265,7 @@ class UnifiedInferenceService:
     ) -> None:
         self._ollama_override = ollama_provider
         self._remote_override = remote_provider
+        self._groq_override = groq_provider
         self._embedder = embedder
         self._reranker = reranker
         self._rate_limiter = rate_limiter or get_default_rate_limiter()
@@ -282,8 +304,9 @@ class UnifiedInferenceService:
         self,
         *,
         db: Session,
+        mode: CanonicalMode | None = None,
         allow_remote_override: bool | None,
-    ) -> tuple[OllamaProvider, RemoteFastAPIProvider, bool, CanonicalMode]:
+    ) -> tuple[OllamaProvider, BaseAIProvider, bool, CanonicalMode]:
         settings = get_settings()
         cfg_repo = ModelConfigRepository(db)
         active_cfg = cfg_repo.get_active()
@@ -294,26 +317,50 @@ class UnifiedInferenceService:
         local_model = (
             active_cfg.local_llm_model if active_cfg is not None else settings.OLLAMA_MODEL
         )
-        persistent_consent = bool(
-            (active_cfg.cloud_consent_granted if active_cfg is not None else False)
-            or settings.REMOTE_LLM_CONSENT_GRANTED
+        persistent_consent = (
+            bool(active_cfg.cloud_consent_granted)
+            if active_cfg is not None
+            else bool(settings.REMOTE_LLM_CONSENT_GRANTED or settings.OPENAI_CONSENT_GRANTED)
         )
-        if allow_remote_override is False:
-            remote_permitted = False
-        elif allow_remote_override is True:
-            remote_permitted = True
-        else:
-            remote_permitted = persistent_consent
+        # Security invariant: per-request allow_remote=true must NEVER bypass persisted consent.
+        if allow_remote_override is True and not persistent_consent:
+            raise CloudConsentError(
+                "Cloud/remote inference is blocked until explicit user consent is enabled in Settings."
+            )
+        remote_permitted = False if allow_remote_override is False else persistent_consent
 
         ollama = self._ollama_override or OllamaProvider(model_name=local_model)
-        if self._remote_override is not None:
-            remote = self._remote_override
-            if allow_remote_override is not None:
-                remote.consent_granted = remote_permitted
-        else:
-            remote = RemoteFastAPIProvider(consent_granted=remote_permitted)
 
-        return ollama, remote, remote_permitted, configured_mode
+        runtime_state = load_cloud_provider_state()
+        external: BaseAIProvider
+        if self._groq_override is not None:
+            external = self._groq_override
+            external.consent_granted = remote_permitted  # type: ignore[attr-defined]
+        elif self._remote_override is not None:
+            external = self._remote_override
+            if hasattr(external, "consent_granted"):
+                external.consent_granted = remote_permitted  # type: ignore[attr-defined]
+        elif mode == "server" or (
+            runtime_state.cloud_provider == "remote" and settings.REMOTE_LLM_BASE_URL.strip()
+        ):
+            external = RemoteFastAPIProvider(consent_granted=remote_permitted)
+        else:
+            raw_cloud_model = (
+                active_cfg.cloud_llm_model if active_cfg is not None else settings.GROQ_MODEL
+            )
+            groq_model = (
+                settings.GROQ_MODEL
+                if not raw_cloud_model or raw_cloud_model.startswith("gpt-")
+                else raw_cloud_model
+            )
+            external = GroqProvider(
+                base_url=runtime_state.groq_base_url,
+                model_name=groq_model,
+                consent_granted=remote_permitted,
+                enabled=runtime_state.groq_enabled,
+            )
+
+        return ollama, external, remote_permitted, configured_mode
 
     def _resolve_plan(
         self,
@@ -322,56 +369,64 @@ class UnifiedInferenceService:
         remote_permitted: bool,
         allow_local_fallback: bool,
         ollama: OllamaProvider,
-        remote: RemoteFastAPIProvider,
+        remote: BaseAIProvider,
     ) -> tuple[list[tuple[BaseAIProvider, str]], str | None]:
         """Determine ordered candidate providers respecting privacy and local capability."""
+        ext_key = _public_provider_label(remote.provider_name)
+        ext_label = _human_provider_label(remote.provider_name)
+
         if mode == "local":
             if not self._is_circuit_open("local"):
                 ollama_health = ollama.health_check()
                 if not ollama_health.available:
                     raise ProviderUnavailableError(
                         f"Local Ollama unavailable: {ollama_health.detail} "
-                        "Start Ollama or switch AI mode to Server/Auto if remote processing is permitted."
+                        "Start Ollama or switch AI mode to Automatic/Cloud if consent is enabled."
                     )
             else:
                 raise ProviderUnavailableError(
                     "Local Ollama circuit breaker is temporarily open due to repeated failures. "
-                    "Switch to Server mode if remote processing is permitted, or retry shortly."
+                    "Switch to Cloud mode if consent is enabled, or retry shortly."
                 )
             return [(ollama, "local_mode_selected")], None
 
-        if mode == "server":
+        if mode in ("cloud", "server"):
             if not remote_permitted:
                 raise CloudConsentError(
-                    "Server AI mode requires explicit user permission (allow_remote=true or consent setting)."
+                    f"{ext_label} requires explicit user cloud consent to be enabled in Settings."
                 )
-            if self._is_circuit_open("server"):
+            if self._is_circuit_open(ext_key):
                 if allow_local_fallback and not self._is_circuit_open("local"):
                     local_health = ollama.health_check()
                     if local_health.available:
-                        return [(ollama, "server_circuit_open_local_fallback")], (
-                            "Remote server temporarily paused by circuit breaker; switched to local Ollama."
+                        return [(ollama, f"{ext_key}_circuit_open_local_fallback")], (
+                            f"{ext_label} temporarily paused by circuit breaker; switched to Local AI (Ollama)."
                         )
                 raise ProviderUnavailableError(
-                    "Remote inference server circuit breaker is temporarily open."
+                    f"{ext_label} circuit breaker is temporarily open."
                 )
-            remote_health = remote.health_check(verify_remote=True)
-            if remote_health.available:
-                candidates: list[tuple[BaseAIProvider, str]] = [(remote, "server_mode_active")]
+            remote_health = (
+                remote.health_check(verify_remote=True)
+                if hasattr(remote, "health_check")
+                else None
+            )
+            if remote_health and remote_health.available:
+                candidates: list[tuple[BaseAIProvider, str]] = [(remote, f"{ext_key}_mode_active")]
                 if allow_local_fallback and not self._is_circuit_open("local"):
                     if ollama.health_check().available:
-                        candidates.append((ollama, "server_failed_local_fallback"))
+                        candidates.append((ollama, f"{ext_key}_failed_local_fallback"))
                 return candidates, None
+            detail = remote_health.detail if remote_health else "Cloud provider unavailable."
             if allow_local_fallback and not self._is_circuit_open("local"):
                 if ollama.health_check().available:
-                    return [(ollama, "server_unavailable_local_fallback")], (
-                        f"Remote server unavailable ({remote_health.detail}); using local Ollama instead."
+                    return [(ollama, f"{ext_key}_unavailable_local_fallback")], (
+                        f"{ext_label} unavailable ({detail}); using Local AI (Ollama) instead."
                     )
-            raise ProviderUnavailableError(
-                f"Remote inference server unavailable: {remote_health.detail}"
-            )
+            if "consent" in detail.lower() or "not configured" in detail.lower():
+                raise CloudConsentError(detail)
+            raise ProviderUnavailableError(f"{ext_label} unavailable: {detail}")
 
-        # AUTO MODE: Privacy -> Local capability & health -> Remote only if permitted
+        # AUTO MODE: Privacy -> Local capability & health -> Cloud/Server only if permitted
         local_open = self._is_circuit_open("local")
         local_health = (
             ollama.health_check()
@@ -383,41 +438,39 @@ class UnifiedInferenceService:
         ordered: list[tuple[BaseAIProvider, str]] = []
         if local_health.available and local_suitable:
             ordered.append((ollama, "auto_local_healthy"))
-            if remote_permitted and not self._is_circuit_open("server"):
+            if remote_permitted and not self._is_circuit_open(ext_key):
                 remote_health = remote.health_check(verify_remote=False)
                 if remote_health.available:
-                    ordered.append((remote, "auto_local_runtime_fallback_to_server"))
+                    ordered.append((remote, f"auto_local_runtime_fallback_to_{ext_key}"))
             return ordered, None
 
         # Local unavailable, unsuitable, or circuit-open
         reason = local_health.detail if not local_health.available else suitability_reason
         if not remote_permitted:
             raise ProviderUnavailableError(
-                f"Local Ollama cannot handle this request ({reason}), and remote inference is "
-                "disabled by your privacy settings (allow_remote=false). Enable remote processing "
-                "or start/configure local Ollama."
+                f"Local Ollama cannot handle this request ({reason}), and cloud/remote inference is "
+                "disabled by your privacy settings. Enable Cloud Consent in Settings or start Local Ollama."
             )
 
-        if self._is_circuit_open("server"):
+        if self._is_circuit_open(ext_key):
             if local_health.available:
-                # Even if unsuitable (e.g. tight RAM), better than failing when server CB is open
-                return [(ollama, "auto_server_circuit_open_using_local")], (
-                    "Remote server temporarily paused; attempting local Ollama."
+                return [(ollama, f"auto_{ext_key}_circuit_open_using_local")], (
+                    f"{ext_label} temporarily paused; attempting Local AI (Ollama)."
                 )
             raise ProviderUnavailableError(
-                f"Local Ollama unavailable ({reason}) and remote server circuit breaker is open."
+                f"Local Ollama unavailable ({reason}) and {ext_label} circuit breaker is open."
             )
 
         remote_health = remote.health_check(verify_remote=True)
         if remote_health.available:
-            ordered.append((remote, "auto_fallback_to_server"))
+            ordered.append((remote, f"auto_fallback_to_{ext_key}"))
             return ordered, (
-                f"Local Ollama unavailable or unsuitable ({reason}); routed automatically to remote server."
+                f"Local Ollama unavailable or unsuitable ({reason}); switched automatically to {ext_label}."
             )
 
         raise ProviderUnavailableError(
-            f"Both local and remote AI providers are unavailable. "
-            f"Local: {reason} Remote: {remote_health.detail}"
+            f"Both local and remote/cloud AI providers are unavailable. "
+            f"Local: {reason} {ext_label}: {remote_health.detail}"
         )
 
     def _check_local_suitability(self, ollama: OllamaProvider) -> tuple[bool, str]:
@@ -608,11 +661,13 @@ class UnifiedInferenceService:
         self._rate_limiter.check_and_consume(req.rate_limit_key)
         query, explicit_mode = self._validate_request(req)
 
+        requested_mode = normalize_inference_mode(req.mode) if req.mode else None
         ollama, remote, remote_permitted, default_mode = self._build_providers(
             db=db,
+            mode=requested_mode,
             allow_remote_override=req.allow_remote,
         )
-        mode: CanonicalMode = normalize_inference_mode(req.mode) if req.mode else default_mode
+        mode: CanonicalMode = requested_mode or default_mode
 
         (
             conversation,
@@ -659,6 +714,8 @@ class UnifiedInferenceService:
                 status="success",
                 mode=mode,
                 provider="none",
+                provider_name="grounding_guard",
+                provider_label="Grounding Guard",
                 model=None,
                 answer=INSUFFICIENT_EVIDENCE_ANSWER,
                 conversation_id=conversation.id,
@@ -712,7 +769,7 @@ class UnifiedInferenceService:
             except AIProviderAuthError as exc:
                 self._record_cb_failure(provider_key)
                 last_error = exc
-                if mode == "server":
+                if mode in ("cloud", "server"):
                     raise CloudConsentError(str(exc)) from exc
             except Exception as exc:
                 self._record_cb_failure(provider_key)
@@ -775,6 +832,8 @@ class UnifiedInferenceService:
             status="success",
             mode=mode,
             provider=pub_provider,
+            provider_name=gen_result.provider_name,
+            provider_label=_human_provider_label(gen_result.provider_name),
             model=gen_result.model_name,
             answer=gen_result.content,
             conversation_id=conversation.id,
@@ -841,11 +900,13 @@ class UnifiedInferenceService:
         self._rate_limiter.check_and_consume(req.rate_limit_key)
         query, _ = self._validate_request(req)
 
+        requested_mode = normalize_inference_mode(req.mode) if req.mode else None
         ollama, remote, remote_permitted, default_mode = self._build_providers(
             db=db,
+            mode=requested_mode,
             allow_remote_override=req.allow_remote,
         )
-        mode: CanonicalMode = normalize_inference_mode(req.mode) if req.mode else default_mode
+        mode: CanonicalMode = requested_mode or default_mode
 
         (
             conversation,
@@ -882,6 +943,8 @@ class UnifiedInferenceService:
                     "request_id": request_id,
                     "mode": mode,
                     "provider": "none",
+                    "provider_name": "grounding_guard",
+                    "provider_label": "Grounding Guard",
                     "model": None,
                     "conversation_id": str(conversation.id),
                     "insufficient_evidence": True,
@@ -903,6 +966,8 @@ class UnifiedInferenceService:
                     "status": "success",
                     "request_id": request_id,
                     "provider": "none",
+                    "provider_name": "grounding_guard",
+                    "provider_label": "Grounding Guard",
                     "model": None,
                     "conversation_id": str(conversation.id),
                     "user_message_id": str(user_msg.id),
@@ -935,7 +1000,7 @@ class UnifiedInferenceService:
             if idx > 0:
                 fallback_used = True
                 fallback_notice = (
-                    f"Primary provider failed before first token; switched to {provider_key}."
+                    f"Primary provider failed before first token; switched to {_human_provider_label(provider.provider_name)}."
                 )
 
             try:
@@ -986,6 +1051,8 @@ class UnifiedInferenceService:
                                     "request_id": request_id,
                                     "mode": mode,
                                     "provider": provider_key,
+                                    "provider_name": provider.provider_name,
+                                    "provider_label": _human_provider_label(provider.provider_name),
                                     "model": chunk.model_name or provider.model_name,
                                     "conversation_id": str(conversation.id),
                                     "insufficient_evidence": False,
@@ -1068,6 +1135,8 @@ class UnifiedInferenceService:
                         "request_id": request_id,
                         "mode": mode,
                         "provider": provider_key,
+                        "provider_name": provider.provider_name,
+                        "provider_label": _human_provider_label(provider.provider_name),
                         "model": provider.model_name,
                         "conversation_id": str(conversation.id),
                         "user_message_id": str(user_msg.id),
