@@ -149,7 +149,15 @@ class ModelConfigRepository:
             embedding_dimension=settings.EMBEDDING_DIMENSION,
             reranker_model=settings.RERANKER_MODEL_NAME,
             local_llm_model=settings.OLLAMA_MODEL,
-            cloud_llm_model=settings.OPENAI_MODEL,
+            cloud_llm_model=(
+                settings.GROQ_MODEL
+                if settings.CLOUD_PROVIDER == "groq"
+                else (
+                    settings.REMOTE_LLM_MODEL
+                    if settings.CLOUD_PROVIDER == "remote"
+                    else settings.OPENAI_MODEL
+                )
+            ),
             cloud_consent_granted=settings.OPENAI_CONSENT_GRANTED,
             chunk_size_tokens=settings.CHUNK_SIZE_TOKENS,
             chunk_overlap_tokens=settings.CHUNK_OVERLAP_TOKENS,

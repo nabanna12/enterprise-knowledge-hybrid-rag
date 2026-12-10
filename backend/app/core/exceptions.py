@@ -60,6 +60,13 @@ class CloudConsentError(AppError):
     code = "cloud_consent_required"
 
 
+class ModelUnavailableError(AppError):
+    """Raised when a requested or persisted LLM model is retired or not accessible."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "groq_model_unavailable"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach consistent JSON exception handlers to the FastAPI app."""
 

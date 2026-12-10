@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.core.exceptions import (
     AppError,
     CloudConsentError,
+    ModelUnavailableError,
     ProviderUnavailableError,
     ResourceNotFoundError,
 )
@@ -24,13 +25,14 @@ from app.repositories.operations import AuditLogRepository, ModelConfigRepositor
 from app.services.ai_providers.base import (
     AIProviderAuthError,
     AIProviderError,
+    AIProviderModelError,
     AIProviderTimeoutError,
     BaseAIProvider,
     ChatMessageInput,
     GenerationResult,
     StreamChunk,
 )
-from app.services.ai_providers.groq_provider import GroqProvider
+from app.services.ai_providers.groq_provider import GroqProvider, is_retired_groq_model
 from app.services.ai_providers.ollama_provider import OllamaProvider
 from app.services.ai_providers.remote_provider import RemoteFastAPIProvider
 from app.services.inference.capabilities import CapabilityDetectionService
@@ -358,6 +360,9 @@ class UnifiedInferenceService:
                 model_name=groq_model,
                 consent_granted=remote_permitted,
                 enabled=runtime_state.groq_enabled,
+                validate_model_before_chat=True,
+                known_available_models=runtime_state.last_fetched_models,
+                persist_state_on_refresh=True,
             )
 
         return ollama, external, remote_permitted, configured_mode
@@ -422,8 +427,21 @@ class UnifiedInferenceService:
                     return [(ollama, f"{ext_key}_unavailable_local_fallback")], (
                         f"{ext_label} unavailable ({detail}); using Local AI (Ollama) instead."
                     )
-            if "consent" in detail.lower() or "not configured" in detail.lower():
+            if "consent" in detail.lower() or "not configured" in detail.lower() or "disabled" in detail.lower():
                 raise CloudConsentError(detail)
+            if (
+                is_retired_groq_model(getattr(remote, "model_name", None))
+                or "retired" in detail.lower()
+                or "not accessible" in detail.lower()
+                or "not listed" in detail.lower()
+            ):
+                raise ModelUnavailableError(
+                    detail,
+                    details={
+                        "model": getattr(remote, "model_name", None),
+                        "retired": is_retired_groq_model(getattr(remote, "model_name", None)),
+                    },
+                )
             raise ProviderUnavailableError(f"{ext_label} unavailable: {detail}")
 
         # AUTO MODE: Privacy -> Local capability & health -> Cloud/Server only if permitted
@@ -766,10 +784,19 @@ class UnifiedInferenceService:
                     )
                 self._record_cb_success(provider_key)
                 break
-            except AIProviderAuthError as exc:
+            except (AIProviderAuthError, AIProviderModelError) as exc:
                 self._record_cb_failure(provider_key)
                 last_error = exc
                 if mode in ("cloud", "server"):
+                    if isinstance(exc, AIProviderModelError):
+                        raise ModelUnavailableError(
+                            str(exc),
+                            details={
+                                "model": exc.model_name,
+                                "available_models": exc.available_models,
+                                "retired": exc.retired,
+                            },
+                        ) from exc
                     raise CloudConsentError(str(exc)) from exc
             except Exception as exc:
                 self._record_cb_failure(provider_key)
@@ -788,6 +815,15 @@ class UnifiedInferenceService:
                 timed_out=isinstance(last_error, AIProviderTimeoutError),
                 failed=True,
             )
+            if isinstance(last_error, AIProviderModelError):
+                raise ModelUnavailableError(
+                    str(last_error),
+                    details={
+                        "model": last_error.model_name,
+                        "available_models": last_error.available_models,
+                        "retired": last_error.retired,
+                    },
+                ) from last_error
             raise ProviderUnavailableError(
                 f"Inference failed across all permitted providers: {last_error}"
             ) from last_error
@@ -877,7 +913,7 @@ class UnifiedInferenceService:
                     temperature=temperature,
                     max_tokens=max_tokens,
                 )
-            except AIProviderAuthError:
+            except (AIProviderAuthError, AIProviderModelError):
                 raise
             except (AIProviderTimeoutError, AIProviderError) as exc:
                 last_exc = exc
@@ -1211,13 +1247,24 @@ class UnifiedInferenceService:
                     exc,
                 )
 
+        err_code = "model_unavailable" if isinstance(last_error, AIProviderModelError) else "provider_unavailable"
+        err_details = (
+            {
+                "model": last_error.model_name,
+                "available_models": last_error.available_models,
+                "retired": last_error.retired,
+            }
+            if isinstance(last_error, AIProviderModelError)
+            else None
+        )
         yield InferenceStreamEvent(
             event="error",
             data={
                 "status": "failed",
-                "code": "provider_unavailable",
+                "code": err_code,
                 "message": f"Streaming failed before output started: {last_error}",
                 "request_id": request_id,
+                **({"details": err_details} if err_details else {}),
             },
         )
 

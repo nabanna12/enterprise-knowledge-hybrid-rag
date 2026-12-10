@@ -72,7 +72,7 @@ class Settings(BaseSettings):
 
     # Groq Cloud API (API key stored in Windows Credential Manager via keyring)
     GROQ_API_BASE_URL: str = "https://api.groq.com/openai/v1"
-    GROQ_MODEL: str = "llama-3.1-8b-instant"
+    GROQ_MODEL: str = "openai/gpt-oss-20b"
     GROQ_TIMEOUT_SECONDS: int = 60
     GROQ_ENABLED: bool = False
 

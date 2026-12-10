@@ -260,6 +260,12 @@ export class EnterpriseApiClient {
     return this.request<CloudModelsListResponse>("/api/v1/settings/providers/groq/models");
   }
 
+  reconcileGroqModel(): Promise<AISettingsResponse> {
+    return this.request<AISettingsResponse>("/api/v1/settings/providers/groq/reconcile", {
+      method: "POST",
+    });
+  }
+
   testOllamaConnection(): Promise<LocalConnectionTestResponse> {
     return this.request<LocalConnectionTestResponse>("/api/v1/settings/providers/ollama/test", {
       method: "POST",

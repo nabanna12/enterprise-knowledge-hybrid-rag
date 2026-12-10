@@ -46,7 +46,7 @@ export function SettingsPage() {
   const [cloudProvider, setCloudProvider] = useState<"groq" | "remote" | "openai">("groq");
   const [localModel, setLocalModel] = useState("llama3.2:latest");
   const [groqBaseUrl, setGroqBaseUrl] = useState("https://api.groq.com/openai/v1");
-  const [groqModel, setGroqModel] = useState("llama-3.1-8b-instant");
+  const [groqModel, setGroqModel] = useState("openai/gpt-oss-20b");
   const [cloudConsent, setCloudConsent] = useState(false);
   const [chunkSize, setChunkSize] = useState(600);
   const [chunkOverlap, setChunkOverlap] = useState(90);
@@ -87,7 +87,18 @@ export function SettingsPage() {
       setCloudProvider(cfg.cloud_provider || "groq");
       setLocalModel(cfg.local_llm_model);
       setGroqBaseUrl(cfg.groq_base_url || "https://api.groq.com/openai/v1");
-      setGroqModel(cfg.groq_model || cfg.cloud_llm_model || "llama-3.1-8b-instant");
+      setGroqModel(cfg.groq_model || cfg.cloud_llm_model || "openai/gpt-oss-20b");
+      if (cfg.available_groq_models && cfg.available_groq_models.length > 0) {
+        setFetchedModels((prev) =>
+          prev.length > 0
+            ? prev
+            : cfg.available_groq_models!.map((id) => ({
+                id,
+                owned_by: null,
+                context_window: null,
+              }))
+        );
+      }
       setGroqKeyConfigured(Boolean(cfg.groq_key_configured));
       setCloudConsent(cfg.cloud_consent_granted);
       setChunkSize(cfg.chunk_size_tokens);
@@ -223,13 +234,40 @@ export function SettingsPage() {
       const res = await api.fetchGroqModels();
       setFetchedModels(res.models);
       if (res.models.length > 0 && !res.models.some((m) => m.id === groqModel)) {
-        setGroqModel(res.models[0].id);
+        const preferred =
+          res.models.find((m) => m.id === "openai/gpt-oss-20b") || res.models[0];
+        setGroqModel(preferred.id);
       }
       setNotice(`Loaded ${res.models.length} models from Groq.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to fetch Groq models.");
     } finally {
       setLoadingModels(false);
+    }
+  };
+
+  const handleReconcileGroqModel = async () => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const reconciled = await api.reconcileGroqModel();
+      setAiSettings(reconciled);
+      setGroqModel(reconciled.groq_model || reconciled.cloud_llm_model);
+      if (reconciled.last_cloud_test) {
+        setCloudTestNotice({
+          ok: Boolean(reconciled.last_cloud_test.ok),
+          text: reconciled.last_cloud_test.detail || "",
+          testedAt: reconciled.last_cloud_test.tested_at || undefined,
+        });
+      }
+      await loadSettings();
+      await refreshHealth();
+      setNotice(`Updated Groq model to verified model '${reconciled.groq_model || reconciled.cloud_llm_model}'.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to switch Groq model.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -252,8 +290,8 @@ export function SettingsPage() {
         chunk_overlap_tokens: chunkOverlap,
       });
       setAiSettings(updated);
-      const diag = await api.getDiagnostics().catch(() => null);
-      setDiagnostics(diag);
+      setGroqModel(updated.groq_model || updated.cloud_llm_model);
+      await loadSettings();
       await refreshHealth();
       setNotice("AI provider routing, model, privacy consent, and chunking settings saved.");
     } catch (err) {
@@ -271,18 +309,27 @@ export function SettingsPage() {
   );
 
   const selectedModelMeta = fetchedModels.find((m) => m.id === groqModel);
+  const selectedModelInFetched =
+    fetchedModels.length > 0 ? fetchedModels.some((m) => m.id === groqModel) : null;
+  const savedModelUnavailable =
+    Boolean(aiSettings?.groq_model_retired) ||
+    aiSettings?.groq_model_available === false ||
+    (selectedModelInFetched === false && groqModel === (aiSettings?.groq_model || aiSettings?.cloud_llm_model));
+
   const modelOptions: CloudModelInfo[] =
     fetchedModels.length > 0
-      ? fetchedModels
+      ? [
+          ...(fetchedModels.some((m) => m.id === groqModel)
+            ? []
+            : [{ id: groqModel, owned_by: "Unavailable / Retired", context_window: null }]),
+          ...fetchedModels,
+        ]
       : [
           {
             id: groqModel,
-            owned_by: "Groq",
+            owned_by: aiSettings?.groq_model_retired ? "Retired" : "Groq",
             context_window: null,
           },
-          ...(groqModel !== "llama-3.1-8b-instant"
-            ? [{ id: "llama-3.1-8b-instant", owned_by: "Meta", context_window: 131072 }]
-            : []),
           ...(groqModel !== "openai/gpt-oss-20b"
             ? [{ id: "openai/gpt-oss-20b", owned_by: "OpenAI", context_window: 131072 }]
             : []),
@@ -625,6 +672,32 @@ export function SettingsPage() {
             )}
           </div>
 
+          {(aiSettings?.groq_model_retired || savedModelUnavailable || selectedModelInFetched === false) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+              <span>
+                Selected model <code>{groqModel}</code>{" "}
+                {aiSettings?.groq_model_retired
+                  ? "is retired and no longer supported by Groq."
+                  : "was not found in your authenticated Groq model list."}{" "}
+                {aiSettings?.recommended_groq_model
+                  ? `Verified replacement available: ${aiSettings.recommended_groq_model}.`
+                  : "Fetch available models and select an active model."}
+              </span>
+              {groqKeyConfigured && (
+                <button
+                  type="button"
+                  onClick={() => void handleReconcileGroqModel()}
+                  disabled={saving || !apiToken}
+                  className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {aiSettings?.recommended_groq_model
+                    ? `Switch to ${aiSettings.recommended_groq_model} & Save`
+                    : "Verify & Switch Model"}
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="grid gap-4 md:grid-cols-2">
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
               Selected Groq Model
@@ -644,9 +717,28 @@ export function SettingsPage() {
             </label>
 
             <div className="rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-800">
-              <span className="font-semibold text-slate-700 dark:text-slate-200">
-                Selected Model Info
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  Selected Model Info
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                    selectedModelInFetched === true || aiSettings?.groq_model_available === true
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : selectedModelInFetched === false || aiSettings?.groq_model_available === false || aiSettings?.groq_model_retired
+                        ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                        : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  }`}
+                >
+                  {selectedModelInFetched === true || aiSettings?.groq_model_available === true
+                    ? "Available"
+                    : aiSettings?.groq_model_retired
+                      ? "Retired"
+                      : selectedModelInFetched === false || aiSettings?.groq_model_available === false
+                        ? "Not Accessible"
+                        : "Unverified"}
+                </span>
+              </div>
               <p className="mt-1 text-slate-600 dark:text-slate-400">
                 Model: <code>{groqModel}</code>
               </p>
@@ -775,8 +867,12 @@ export function SettingsPage() {
               <strong>{diagnostics?.circuit_breaker.cloud?.state ?? "closed"}</strong>
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
-              Suggested local model:{" "}
-              <code>{diagnostics?.capabilities.recommended_model ?? "llama3.2:latest"}</code>
+              Active local model:{" "}
+              <code>{diagnostics?.providers.local?.model_name ?? localModel}</code>
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Active cloud model:{" "}
+              <code>{diagnostics?.providers.server?.model_name ?? groqModel}</code>
             </p>
           </div>
 

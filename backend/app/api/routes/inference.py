@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import LocalAuthToken
 from app.config import get_settings
+from app.core.exceptions import AppError
 from app.core.provider_state import load_cloud_provider_state
 from app.database import get_db
 from app.repositories.operations import ModelConfigRepository
@@ -87,6 +88,7 @@ def _build_capabilities_payload(
             model_name=groq_model,
             consent_granted=consent,
             enabled=runtime_state.groq_enabled,
+            known_available_models=runtime_state.last_fetched_models,
         )
         remote_health = remote.health_check(verify_remote=False)
 
@@ -231,6 +233,18 @@ async def generate_inference(
                 yield _format_sse(ev)  # type: ignore[arg-type]
                 if cancelled_flag["value"]:
                     break
+        except AppError as exc:
+            yield _format_sse(
+                InferenceStreamEvent(
+                    event="error",
+                    data={
+                        "status": "failed",
+                        "code": exc.code,
+                        "message": exc.message,
+                        "details": exc.details,
+                    },
+                )
+            )
         except asyncio.CancelledError:
             cancelled_flag["value"] = True
             raise

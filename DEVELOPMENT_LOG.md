@@ -298,3 +298,25 @@
    - Updated `desktop/src/types/api.ts`, `desktop/src/services/apiClient.ts`, `desktop/src/pages/SettingsPage.tsx` (`AI Provider` `[Automatic | Local AI | Cloud AI]`, `Local AI`, `Cloud AI` key management/testing/model selector, `Privacy` consent explanation), and `desktop/src/pages/ChatPage.tsx` (`Local AI` / `Groq Cloud AI` active provider indicator & consent alignment).
    - Added `backend/tests/test_unit_groq_and_secrets.py` (9 tests) and expanded `desktop/src/test/app.test.tsx` (6 tests).
    - Verified `86/86` backend `pytest`, `7/7` desktop Vitest unit + live E2E, rebuilt Windows Tauri release binary (`9,753,088` bytes) + NSIS setup installer (`2,152,649` bytes), updated docs, and passed live Windows launcher roundtrip.
+
+
+---
+
+## 2026-12-10 — Groq Retired Model Fix (`llama-3.1-8b-instant` -> `openai/gpt-oss-20b`)
+
+### Root Cause
+- Groq deprecated `llama-3.1-8b-instant` on August 16, 2026, while PostgreSQL `ModelConfig.cloud_llm_model` and fallback config defaults still held `llama-3.1-8b-instant`, and `GroqProvider.health_check(verify_remote=True)` only checked `probe.ok` without rejecting retired or unlisted models before `/chat/completions`.
+
+### Actions Performed
+1. **Default Configuration & Repository Seeding:**
+   - Updated default `GROQ_MODEL` to `"openai/gpt-oss-20b"` in `backend/app/config.py`, `backend/.env.example`, and `backend/app/schemas/settings.py`, and updated `ModelConfigRepository.get_or_create_active()` (`backend/app/repositories/operations.py`) to seed `GROQ_MODEL` when `CLOUD_PROVIDER == "groq"`.
+2. **Non-Retryable Model Errors, TTL Cache & Pre-Flight Validation:**
+   - Added `AIProviderModelError` in `backend/app/services/ai_providers/base.py` and HTTP 400 `ModelUnavailableError` (`code="groq_model_unavailable"`) in `backend/app/core/exceptions.py`.
+   - Extended `backend/app/services/ai_providers/groq_provider.py` with `RECOMMENDED_GROQ_MODEL`, `RETIRED_GROQ_MODELS`, thread-safe 300s TTL `/models` caching (`use_cache=True`), `validate_configured_model()`, `health_check()` retired/unlisted model checks, and HTTP `400`/`404` cache invalidation + `/models` refresh raising `AIProviderModelError`.
+3. **Database Reconciliation, Settings Routes & Streaming Fixes:**
+   - Extended `AISettingsResponse` (`groq_model_retired`, `groq_model_available`, `recommended_groq_model`, `available_groq_models`), rejected retired/unlisted Groq models in `PATCH /api/v1/settings`, and added `POST /api/v1/settings/providers/groq/reconcile` in `backend/app/api/routes/settings.py`.
+   - Updated `UnifiedInferenceService` (`backend/app/services/inference/service.py`) and `backend/app/api/routes/inference.py` to skip retries on `AIProviderModelError`, map model errors to `ModelUnavailableError` / SSE `code="model_unavailable"`, and preserve pre-first-token-only fallback and citations.
+4. **Desktop UI, Tests & Live Verification:**
+   - Updated `desktop/src/types/api.ts`, `desktop/src/services/apiClient.ts`, and `desktop/src/pages/SettingsPage.tsx` with `openai/gpt-oss-20b` fallback, retired-model banner with 1-click **Switch & Save**, model availability pill, and active local/cloud models in Diagnostics.
+   - Added `backend/tests/test_unit_groq_model_migration.py` (4 regression tests) and updated `backend/tests/test_unit_groq_and_secrets.py` and `desktop/src/test/app.test.tsx`.
+   - Verified live `/models` discovery (`11` models), live DB reconciliation (`llama-3.1-8b-instant` -> `openai/gpt-oss-20b`), live `openai/gpt-oss-20b` streaming (`READY`, `max_tokens=256`), backend unit/mocked tests (`73/73` passed), Phase 10 E2E (`1/1` passed), desktop tests (`6/6` in `app.test.tsx`), `tsc --noEmit`, `vite build`, and `cargo check`.

@@ -258,6 +258,10 @@ export interface AISettingsResponse {
   groq_model?: string;
   groq_enabled?: boolean;
   groq_key_configured?: boolean;
+  groq_model_retired?: boolean;
+  groq_model_available?: boolean | null;
+  recommended_groq_model?: string | null;
+  available_groq_models?: string[];
   secret_storage?: SecretStorageStatus | null;
   last_cloud_test?: {
     ok: boolean | null;

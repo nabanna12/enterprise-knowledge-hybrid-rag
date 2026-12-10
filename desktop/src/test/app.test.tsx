@@ -373,11 +373,11 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
           ai_mode: "local",
           cloud_provider: "groq",
           local_llm_model: "llama3.2:latest",
-          cloud_llm_model: "llama-3.1-8b-instant",
+          cloud_llm_model: "openai/gpt-oss-20b",
           cloud_consent_granted: false,
           openai_key_configured: false,
           groq_base_url: "https://api.groq.com/openai/v1",
-          groq_model: "llama-3.1-8b-instant",
+          groq_model: "openai/gpt-oss-20b",
           groq_enabled: false,
           groq_key_configured: false,
           secret_storage: { available: true, backend_name: "WinVaultKeyring", detail: "OK" },
@@ -392,7 +392,7 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
           providers: {
             ollama: { provider_name: "ollama", available: true, model_name: "llama3.2:latest", detail: "OK" },
             openai: { provider_name: "openai", available: false, model_name: "gpt-4o-mini", detail: "Disabled" },
-            groq: { provider_name: "groq", available: false, model_name: "llama-3.1-8b-instant", detail: "API key not configured" },
+            groq: { provider_name: "groq", available: false, model_name: "openai/gpt-oss-20b", detail: "API key not configured" },
             remote_server: { provider_name: "server", available: false, model_name: "remote-default", detail: "Disabled" },
             ollama_models: ["llama3.2:latest"],
           },
@@ -655,39 +655,52 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
     let consent = false;
     let mode: "local" | "cloud" | "auto" = "local";
     let selectedModel = "llama-3.1-8b-instant";
+    let fetchedModelIds: string[] = [];
     let lastTest: { ok: boolean; detail: string; tested_at: string } | null = null;
 
-    const buildSettingsPayload = () => ({
-      ai_mode: mode,
-      cloud_provider: "groq",
-      local_llm_model: "llama3.2:latest",
-      cloud_llm_model: selectedModel,
-      cloud_consent_granted: consent,
-      openai_key_configured: false,
-      groq_base_url: "https://api.groq.com/openai/v1",
-      groq_model: selectedModel,
-      groq_enabled: consent && keyConfigured,
-      groq_key_configured: keyConfigured,
-      secret_storage: { available: true, backend_name: "WinVaultKeyring", detail: "Active" },
-      last_cloud_test: lastTest,
-      embedding_model: "BAAI/bge-small-en-v1.5",
-      embedding_dimension: 384,
-      reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2",
-      chunk_size_tokens: 600,
-      chunk_overlap_tokens: 90,
-      updated_at: "2026-12-10T01:00:00Z",
-      providers: {
-        ollama: { provider_name: "ollama", available: true, model_name: "llama3.2:latest", detail: "OK" },
-        openai: { provider_name: "openai", available: false, model_name: "gpt-4o-mini", detail: "Disabled" },
-        groq: {
-          provider_name: "groq",
-          available: keyConfigured && consent,
-          model_name: selectedModel,
-          detail: keyConfigured ? "Configured" : "Not configured",
+    const buildSettingsPayload = () => {
+      const retired = selectedModel === "llama-3.1-8b-instant";
+      const modelAvailable = retired
+        ? false
+        : fetchedModelIds.length > 0
+          ? fetchedModelIds.includes(selectedModel)
+          : null;
+      return {
+        ai_mode: mode,
+        cloud_provider: "groq",
+        local_llm_model: "llama3.2:latest",
+        cloud_llm_model: selectedModel,
+        cloud_consent_granted: consent,
+        openai_key_configured: false,
+        groq_base_url: "https://api.groq.com/openai/v1",
+        groq_model: selectedModel,
+        groq_enabled: consent && keyConfigured,
+        groq_key_configured: keyConfigured,
+        groq_model_retired: retired,
+        groq_model_available: modelAvailable,
+        recommended_groq_model: fetchedModelIds.includes("openai/gpt-oss-20b") ? "openai/gpt-oss-20b" : null,
+        available_groq_models: fetchedModelIds,
+        secret_storage: { available: true, backend_name: "WinVaultKeyring", detail: "Active" },
+        last_cloud_test: lastTest,
+        embedding_model: "BAAI/bge-small-en-v1.5",
+        embedding_dimension: 384,
+        reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        chunk_size_tokens: 600,
+        chunk_overlap_tokens: 90,
+        updated_at: "2026-12-10T01:00:00Z",
+        providers: {
+          ollama: { provider_name: "ollama", available: true, model_name: "llama3.2:latest", detail: "OK" },
+          openai: { provider_name: "openai", available: false, model_name: "gpt-4o-mini", detail: "Disabled" },
+          groq: {
+            provider_name: "groq",
+            available: keyConfigured && consent && !retired,
+            model_name: selectedModel,
+            detail: retired ? "Retired model" : keyConfigured ? "Configured" : "Not configured",
+          },
+          ollama_models: ["llama3.2:latest"],
         },
-        ollama_models: ["llama3.2:latest"],
-      },
-    });
+      };
+    };
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
@@ -739,13 +752,19 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
         });
       }
       if (url.endsWith("/api/v1/settings/providers/groq/models")) {
+        fetchedModelIds = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"];
         return mockJsonResponse({
           provider: "groq",
           models: [
-            { id: "llama-3.1-8b-instant", owned_by: "Meta", context_window: 131072 },
             { id: "openai/gpt-oss-20b", owned_by: "OpenAI", context_window: 131072 },
+            { id: "openai/gpt-oss-120b", owned_by: "OpenAI", context_window: 131072 },
           ],
         });
+      }
+      if (url.endsWith("/api/v1/settings/providers/groq/reconcile") && method === "POST") {
+        fetchedModelIds = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"];
+        selectedModel = "openai/gpt-oss-20b";
+        return mockJsonResponse(buildSettingsPayload());
       }
       if (url.endsWith("/api/v1/settings")) {
         if (method === "PATCH") {
@@ -843,6 +862,9 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
     expect(await screen.findByText(/API Key: Configured/i)).toBeInTheDocument();
     expect((screen.getByLabelText(/Groq API Key/i) as HTMLInputElement).value).toBe("");
 
+    // Verify retired persisted model triggers warning banner and 1-click switch
+    expect(await screen.findByText(/is retired and no longer supported by Groq/i)).toBeInTheDocument();
+
     // 2. Test connection & fetch models
     fireEvent.click(screen.getByRole("button", { name: /^Test Connection$/i }));
     expect(await screen.findByText(/Connected to Groq \(2 models available\)/i)).toBeInTheDocument();
@@ -851,6 +873,9 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
     expect(await screen.findByText(/Loaded 2 models from Groq\./i)).toBeInTheDocument();
 
     const modelSelect = screen.getByLabelText(/Selected Groq Model/i) as HTMLSelectElement;
+    expect(modelSelect.value).toBe("openai/gpt-oss-20b");
+    fireEvent.change(modelSelect, { target: { value: "openai/gpt-oss-120b" } });
+    expect(modelSelect.value).toBe("openai/gpt-oss-120b");
     fireEvent.change(modelSelect, { target: { value: "openai/gpt-oss-20b" } });
     expect(modelSelect.value).toBe("openai/gpt-oss-20b");
 

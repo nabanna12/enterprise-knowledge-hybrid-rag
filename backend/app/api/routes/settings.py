@@ -7,7 +7,12 @@ from fastapi import APIRouter, Query
 
 from app.api.dependencies import AppSettings, DbSession, LocalAuthToken
 from app.config import get_settings
-from app.core.exceptions import AppError, CloudConsentError, ProviderUnavailableError
+from app.core.exceptions import (
+    AppError,
+    CloudConsentError,
+    ModelUnavailableError,
+    ProviderUnavailableError,
+)
 from app.core.provider_state import load_cloud_provider_state, update_cloud_provider_state
 from app.core.secrets import (
     SecretStorageError,
@@ -32,7 +37,11 @@ from app.schemas.settings import (
     SecretStorageStatusResponse,
 )
 from app.services.ai_providers.base import AIProviderAuthError, AIProviderError
-from app.services.ai_providers.groq_provider import GroqProvider
+from app.services.ai_providers.groq_provider import (
+    GroqProvider,
+    is_retired_groq_model,
+    pick_recommended_groq_model,
+)
 from app.services.ai_providers.ollama_provider import OllamaProvider
 from app.services.ai_providers.openai_provider import OpenAIProvider
 from app.services.ai_providers.remote_provider import RemoteFastAPIProvider
@@ -73,11 +82,13 @@ def _collect_provider_status(
     remote_health = remote.health_check(verify_remote=verify_openai_remote)
 
     state = load_cloud_provider_state()
+    effective_groq_model = _resolve_effective_groq_model(cfg)
     groq = GroqProvider(
         base_url=state.groq_base_url,
-        model_name=_resolve_effective_groq_model(cfg),
+        model_name=effective_groq_model,
         consent_granted=bool(cfg.cloud_consent_granted),
         enabled=state.groq_enabled,
+        known_available_models=state.last_fetched_models,
     )
     groq_health = groq.health_check(verify_remote=False)
 
@@ -148,6 +159,18 @@ def _serialize_settings(
             "tested_at": state.last_test_at,
         }
 
+    effective_groq_model = _resolve_effective_groq_model(cfg)
+    available_groq_models = list(state.last_fetched_models or [])
+    groq_model_retired = is_retired_groq_model(effective_groq_model)
+    groq_model_available: bool | None
+    if groq_model_retired:
+        groq_model_available = False
+    elif available_groq_models:
+        groq_model_available = effective_groq_model in available_groq_models
+    else:
+        groq_model_available = None
+    recommended_groq_model = pick_recommended_groq_model(available_groq_models)
+
     return AISettingsResponse(
         ai_mode=cfg.ai_mode,  # type: ignore[arg-type]
         cloud_provider=state.cloud_provider,  # type: ignore[arg-type]
@@ -156,9 +179,13 @@ def _serialize_settings(
         cloud_consent_granted=cfg.cloud_consent_granted,
         openai_key_configured=openai_key_configured,
         groq_base_url=state.groq_base_url,
-        groq_model=_resolve_effective_groq_model(cfg),
+        groq_model=effective_groq_model,
         groq_enabled=state.groq_enabled,
         groq_key_configured=groq_key_configured,
+        groq_model_retired=groq_model_retired,
+        groq_model_available=groq_model_available,
+        recommended_groq_model=recommended_groq_model,
+        available_groq_models=available_groq_models,
         secret_storage=storage_schema,
         last_cloud_test=last_test,
         remote_server_configured=bool(
@@ -220,8 +247,9 @@ def update_ai_settings(
         if key in updates:
             state_updates[key] = updates.pop(key)
 
-    if "groq_model" in updates:
-        updates["cloud_llm_model"] = updates.pop("groq_model")
+    explicit_groq_model = updates.pop("groq_model", None)
+    if explicit_groq_model is not None:
+        updates["cloud_llm_model"] = explicit_groq_model
 
     current_state = load_cloud_provider_state()
     next_provider = state_updates.get("cloud_provider", current_state.cloud_provider)
@@ -235,6 +263,76 @@ def update_ai_settings(
 
     key_configured = bool(settings.OPENAI_API_KEY.strip())
     groq_key_configured, _ = _safe_groq_key_status()
+
+    if next_provider == "groq" and "cloud_llm_model" in updates:
+        candidate_groq_model = str(updates["cloud_llm_model"])
+        if is_retired_groq_model(candidate_groq_model):
+            known_ids = list(current_state.last_fetched_models or [])
+            rec = pick_recommended_groq_model(known_ids)
+            hint = (
+                f" Select '{rec}' or another active model returned by Groq."
+                if rec
+                else " Fetch available models first and select an active model."
+            )
+            raise ModelUnavailableError(
+                f"Groq model '{candidate_groq_model}' is retired and cannot be selected.{hint}",
+                details={
+                    "model": candidate_groq_model,
+                    "retired": True,
+                    "recommended_model": rec,
+                    "available_models": known_ids,
+                },
+            )
+        if explicit_groq_model is not None and groq_key_configured:
+            probe_url = state_updates.get("groq_base_url", current_state.groq_base_url)
+            groq_probe = GroqProvider(
+                base_url=probe_url,
+                model_name=candidate_groq_model,
+                consent_granted=bool(next_consent),
+                enabled=bool(state_updates.get("groq_enabled", current_state.groq_enabled)),
+            )
+            verified_ids: list[str] = []
+            verified_from_api = False
+            try:
+                try:
+                    fetched = groq_probe.list_models(use_cache=True)
+                except TypeError:
+                    fetched = groq_probe.list_models()
+                verified_ids = [m.id for m in fetched]
+                verified_from_api = True
+                update_cloud_provider_state(last_fetched_models=verified_ids)
+            except AIProviderAuthError as exc:
+                raise ProviderUnavailableError(str(exc)) from exc
+            except AIProviderError:
+                verified_ids = list(current_state.last_fetched_models or [])
+
+            if verified_ids and candidate_groq_model not in verified_ids:
+                rec = pick_recommended_groq_model(verified_ids)
+                source_note = "authenticated Groq /models" if verified_from_api else "last fetched Groq models"
+                raise ModelUnavailableError(
+                    f"Groq model '{candidate_groq_model}' is not in {source_note}. "
+                    + (
+                        f"Recommended available model: '{rec}'."
+                        if rec
+                        else "Please fetch models and pick a supported model."
+                    ),
+                    details={
+                        "model": candidate_groq_model,
+                        "available_models": verified_ids,
+                        "recommended_model": rec,
+                    },
+                )
+
+    if (
+        "groq_enabled" not in state_updates
+        and next_provider == "groq"
+        and next_consent
+        and groq_key_configured
+        and next_mode in ("cloud", "cloud_only")
+    ):
+        state_updates["groq_enabled"] = True
+    if updates.get("cloud_consent_granted") is False and "groq_enabled" not in state_updates:
+        state_updates["groq_enabled"] = False
     remote_configured = bool(
         settings.REMOTE_LLM_BASE_URL.strip() and settings.REMOTE_LLM_API_KEY.strip()
     )
@@ -439,6 +537,73 @@ def fetch_groq_models(
             )
             for m in models
         ],
+    )
+
+
+@router.post("/providers/groq/reconcile", response_model=AISettingsResponse)
+def reconcile_groq_model(
+    db: DbSession,
+    settings: AppSettings,
+    _: LocalAuthToken,
+) -> AISettingsResponse:
+    """Detect retired or unavailable persisted Groq model IDs and reconcile against verified /models."""
+    repo = ModelConfigRepository(db)
+    cfg = repo.get_or_create_active()
+    state = load_cloud_provider_state()
+    current_model = _resolve_effective_groq_model(cfg)
+    groq = GroqProvider(
+        base_url=state.groq_base_url,
+        model_name=current_model,
+        consent_granted=bool(cfg.cloud_consent_granted),
+        enabled=state.groq_enabled,
+    )
+    try:
+        models = groq.list_models(use_cache=False)
+    except (AIProviderAuthError, AIProviderError) as exc:
+        raise ProviderUnavailableError(str(exc)) from exc
+
+    verified_ids = [m.id for m in models]
+    tested_at = datetime.now(timezone.utc).isoformat()
+    needs_change = is_retired_groq_model(current_model) or current_model not in verified_ids
+    selected_model = current_model
+
+    if needs_change:
+        replacement = pick_recommended_groq_model(verified_ids)
+        if not replacement:
+            raise ModelUnavailableError(
+                "No chat-capable Groq model was returned by authenticated /models.",
+                details={"model": current_model, "available_models": verified_ids},
+            )
+        selected_model = replacement
+        cfg = repo.update(cfg, cloud_llm_model=replacement)
+        AuditLogRepository(db).record(
+            action="settings.groq_model_reconciled",
+            resource_type="model_config",
+            resource_id=str(cfg.id),
+            details={
+                "old_model": current_model,
+                "new_model": replacement,
+                "retired": is_retired_groq_model(current_model),
+            },
+        )
+        detail = (
+            f"Connected to Groq ({len(models)} models available; reconciled '{current_model}' -> "
+            f"'{replacement}' and verified)."
+        )
+    else:
+        detail = (
+            f"Connected to Groq ({len(models)} models available; selected '{current_model}' verified)."
+        )
+
+    update_cloud_provider_state(
+        last_test_ok=True,
+        last_test_detail=detail,
+        last_test_at=tested_at,
+        last_fetched_models=verified_ids,
+    )
+    return _serialize_settings(
+        cfg,
+        openai_key_configured=bool(settings.OPENAI_API_KEY.strip()),
     )
 
 

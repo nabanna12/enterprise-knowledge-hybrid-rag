@@ -106,7 +106,7 @@ Never place server credentials inside `desktop/` source code. Configure strictly
    - Confirm **Cloud Provider** is **Groq Cloud API** and **Groq API Base URL** is `https://api.groq.com/openai/v1`.
    - Paste your `gsk_...` key into **Groq API Key** and click **Save API Key** (stored strictly inside **Windows Credential Manager**, never in SQLite/PostgreSQL/localStorage, and cleared from the input immediately).
    - Click **Test Connection** to verify authentication against `GET /models`.
-   - Click **Fetch Available Models**, pick your preferred model (e.g., `llama-3.1-8b-instant` or `openai/gpt-oss-20b`), and scroll to **Privacy** to check **Allow Cloud Inference** if you wish to permit cloud requests.
+   - Click **Fetch Available Models**, pick your preferred active chat model (recommended replacement: `openai/gpt-oss-20b` if listed by `/models`, after Groq's August 16, 2026 deprecation of `llama-3.1-8b-instant`), and scroll to **Privacy** to check **Allow Cloud Inference** if you wish to permit cloud requests.
    - Choose `[ Automatic (Recommended) ]`, `[ Local AI ]`, or `[ Cloud AI ]`, then click **Save AI & Privacy Settings**.
 
 ### B. Free-Tier Limitations & Behavior
@@ -120,6 +120,7 @@ Never place server credentials inside `desktop/` source code. Configure strictly
 - **Automatic mode (`auto` / `hybrid`):** Uses Local Ollama whenever healthy and suitable for your 8 GB host; switches to Groq before streaming begins only when Ollama is unavailable/unsuitable and explicit cloud consent is enabled. Never switches providers mid-stream after tokens have started arriving.
 
 ### D. Troubleshooting
+- **HTTP 404 / Retired Model Error (`groq_model_unavailable`):** If an older `ModelConfig` stored `llama-3.1-8b-instant` (retired August 16, 2026), open **Settings -> Cloud AI**, click **Fetch Available Models** (or click the **Switch to openai/gpt-oss-20b & Save** banner / `POST /api/v1/settings/providers/groq/reconcile`), and save an active model returned by your authenticated Groq `/models` endpoint.
 - **HTTP 401 / 403 on Test Connection:** Verify your key is active/not revoked in Groq Console, re-save it via **Save API Key**, and click **Test Connection**.
 - **HTTP 429 Rate Limited:** Wait briefly or pick a higher-throughput free-tier model via **Fetch Available Models**.
 - **Secret Storage Unavailable (`503`):** Ensure your Windows user session has Credential Manager enabled and `keyring==25.6.0` (`WinVaultKeyring`) is installed in `backend/.venv`. Plaintext fallback is intentionally disabled.

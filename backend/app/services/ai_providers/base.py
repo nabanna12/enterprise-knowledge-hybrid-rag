@@ -77,6 +77,23 @@ class AIProviderAuthError(AIProviderError):
     """Raised when remote authentication or authorization fails (non-retryable)."""
 
 
+class AIProviderModelError(AIProviderError):
+    """Raised when a configured provider model is retired, missing, or inaccessible (non-retryable)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        model_name: str | None = None,
+        available_models: list[str] | None = None,
+        retired: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.model_name = model_name
+        self.available_models = available_models or []
+        self.retired = retired
+
+
 class BaseAIProvider(ABC):
     """Common interface implemented by local (Ollama) and remote server providers."""
 

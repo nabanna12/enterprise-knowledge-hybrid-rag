@@ -43,9 +43,13 @@ class AISettingsResponse(BaseModel):
     cloud_consent_granted: bool
     openai_key_configured: bool
     groq_base_url: str = "https://api.groq.com/openai/v1"
-    groq_model: str = "llama-3.1-8b-instant"
+    groq_model: str = "openai/gpt-oss-20b"
     groq_enabled: bool = False
     groq_key_configured: bool = False
+    groq_model_retired: bool = False
+    groq_model_available: bool | None = None
+    recommended_groq_model: str | None = None
+    available_groq_models: list[str] = Field(default_factory=list)
     secret_storage: SecretStorageStatusResponse | None = None
     last_cloud_test: dict[str, Any] | None = None
     remote_server_configured: bool = False

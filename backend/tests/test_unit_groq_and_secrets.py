@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from app.config import get_settings
-from app.core.exceptions import CloudConsentError, ProviderUnavailableError
+from app.core.exceptions import CloudConsentError, ModelUnavailableError, ProviderUnavailableError
 from app.core.logging import SecretRedactionFilter
 from app.core.secrets import SecretStorageError
 from app.database import get_db
@@ -69,7 +69,7 @@ def _patch_inference_deps(monkeypatch: pytest.MonkeyPatch, *, mode: str = "auto"
                 id=uuid.uuid4(),
                 ai_mode=mode,
                 local_llm_model="llama3.2:latest",
-                cloud_llm_model="llama-3.1-8b-instant",
+                cloud_llm_model="openai/gpt-oss-20b",
                 cloud_consent_granted=consent,
             )
 
@@ -133,8 +133,8 @@ def test_groq_provider_models_completion_streaming_and_payload_compatibility() -
                 200,
                 json={
                     "data": [
-                        {"id": "llama-3.1-8b-instant", "owned_by": "Meta", "context_window": 131072},
                         {"id": "openai/gpt-oss-20b", "owned_by": "OpenAI", "context_window": 131072},
+                        {"id": "openai/gpt-oss-120b", "owned_by": "OpenAI", "context_window": 131072},
                     ]
                 },
             )
@@ -146,8 +146,8 @@ def test_groq_provider_models_completion_streaming_and_payload_compatibility() -
                 assert forbidden not in body
             if body.get("stream"):
                 sse = (
-                    'data: {"id":"1","model":"llama-3.1-8b-instant","choices":[{"delta":{"content":"Store keys "}}]}\n\n'
-                    'data: {"id":"1","model":"llama-3.1-8b-instant","choices":[{"delta":{"content":"in Credential Manager [1]."},"finish_reason":"stop"}],"x_groq":{"usage":{"prompt_tokens":20,"completion_tokens":8,"total_tokens":28}}}\n\n'
+                    'data: {"id":"1","model":"openai/gpt-oss-20b","choices":[{"delta":{"content":"Store keys "}}]}\n\n'
+                    'data: {"id":"1","model":"openai/gpt-oss-20b","choices":[{"delta":{"content":"in Credential Manager [1]."},"finish_reason":"stop"}],"x_groq":{"usage":{"prompt_tokens":20,"completion_tokens":8,"total_tokens":28}}}\n\n'
                     "data: [DONE]\n\n"
                 )
                 return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
@@ -155,7 +155,7 @@ def test_groq_provider_models_completion_streaming_and_payload_compatibility() -
                 200,
                 json={
                     "id": "chatcmpl-1",
-                    "model": "llama-3.1-8b-instant",
+                    "model": "openai/gpt-oss-20b",
                     "choices": [{"message": {"content": "Store keys securely [1]."}}],
                     "usage": {"prompt_tokens": 18, "completion_tokens": 6, "total_tokens": 24},
                 },
@@ -164,7 +164,7 @@ def test_groq_provider_models_completion_streaming_and_payload_compatibility() -
 
     groq = GroqProvider(
         api_key="gsk_test_valid_1234567890",
-        model_name="llama-3.1-8b-instant",
+        model_name="openai/gpt-oss-20b",
         consent_granted=True,
         enabled=True,
         transport=httpx.MockTransport(handler),
@@ -176,7 +176,7 @@ def test_groq_provider_models_completion_streaming_and_payload_compatibility() -
     assert probe.configured_model_available is True
 
     models = groq.list_models()
-    assert [m.id for m in models] == ["llama-3.1-8b-instant", "openai/gpt-oss-20b"]
+    assert [m.id for m in models] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 
     res = groq.generate([ChatMessageInput(role="user", content="Where store keys?")], temperature=0.0)
     assert res.content == "Store keys securely [1]."
@@ -205,7 +205,7 @@ def test_groq_provider_http_error_mapping(status_code: int, exc_cls: type[Except
 
     groq = GroqProvider(
         api_key="gsk_test_secret_123456",
-        model_name="llama-3.1-8b-instant",
+        model_name="openai/gpt-oss-20b",
         consent_granted=True,
         enabled=True,
         transport=httpx.MockTransport(err_handler),
@@ -302,7 +302,7 @@ def test_settings_groq_secret_routes_mask_keys_and_require_auth(
         id=uuid.uuid4(),
         ai_mode="local",
         local_llm_model="llama3.2:latest",
-        cloud_llm_model="llama-3.1-8b-instant",
+        cloud_llm_model="openai/gpt-oss-20b",
         cloud_consent_granted=False,
         embedding_model="BAAI/bge-small-en-v1.5",
         embedding_dimension=384,
@@ -342,13 +342,13 @@ def test_settings_groq_secret_routes_mask_keys_and_require_auth(
             detail="Connected to Groq (1 models available).",
             model_count=1,
             configured_model_available=True,
-            models=[GroqModelInfo(id="llama-3.1-8b-instant", owned_by="Meta", context_window=131072)],
+            models=[GroqModelInfo(id="openai/gpt-oss-20b", owned_by="OpenAI", context_window=131072)],
         )
 
     def fake_list_models(self):
         from app.services.ai_providers.groq_provider import GroqModelInfo
 
-        return [GroqModelInfo(id="llama-3.1-8b-instant", owned_by="Meta", context_window=131072)]
+        return [GroqModelInfo(id="openai/gpt-oss-20b", owned_by="OpenAI", context_window=131072)]
 
     monkeypatch.setattr("app.api.routes.settings.GroqProvider.test_connection", fake_test_conn)
     monkeypatch.setattr("app.api.routes.settings.GroqProvider.list_models", fake_list_models)
@@ -386,7 +386,7 @@ def test_settings_groq_secret_routes_mask_keys_and_require_auth(
 
         models_resp = client.get("/api/v1/settings/providers/groq/models", headers=headers)
         assert models_resp.status_code == 200
-        assert models_resp.json()["models"][0]["id"] == "llama-3.1-8b-instant"
+        assert models_resp.json()["models"][0]["id"] == "openai/gpt-oss-20b"
 
         # Switching to cloud without consent still blocked (403)
         assert client.patch("/api/v1/settings", json={"ai_mode": "cloud"}, headers=headers).status_code == 403
@@ -407,7 +407,7 @@ def test_consent_cannot_be_bypassed_and_hybrid_groq_routing_preserves_citations(
 
     def groq_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/openai/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "llama-3.1-8b-instant"}]})
+            return httpx.Response(200, json={"data": [{"id": "openai/gpt-oss-20b"}]})
         groq_calls["count"] += 1
         body = json.loads(request.content.decode("utf-8"))
         if body.get("stream"):
@@ -416,7 +416,7 @@ def test_consent_cannot_be_bypassed_and_hybrid_groq_routing_preserves_citations(
         return httpx.Response(
             200,
             json={
-                "model": "llama-3.1-8b-instant",
+                "model": "openai/gpt-oss-20b",
                 "choices": [{"message": {"content": "Groq grounded answer [1]."}}],
                 "usage": {"prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18},
             },
