@@ -185,8 +185,8 @@ export function SearchComparisonPage() {
     try {
       const list = await api.listLiveSearchComparisons(30, 0);
       setHistory(list);
-    } catch {
-      // ignore initial history load failure
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load saved search comparison history.");
     }
   }, [api, apiToken]);
 

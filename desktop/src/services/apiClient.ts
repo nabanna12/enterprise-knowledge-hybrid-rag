@@ -100,11 +100,16 @@ export class EnterpriseApiClient {
 
     if (!response.ok) {
       const errObj = body && typeof body === "object" && "error" in body ? (body as { error: { code?: string; message?: string } }).error : null;
-      const message =
-        errObj?.message ||
-        (body && typeof body === "object" && "detail" in body
+      const rawDetail =
+        body && typeof body === "object" && "detail" in body
           ? String((body as { detail: unknown }).detail)
-          : `Request failed with HTTP ${response.status}`);
+          : "";
+      let message = errObj?.message || rawDetail || `Request failed with HTTP ${response.status} on ${path}`;
+      if (!errObj?.message && response.status === 404 && (!rawDetail || rawDetail === "Not Found")) {
+        message = `HTTP 404 Not Found (${path}) — endpoint is missing on the running backend server. Restart the backend so the latest API routes are loaded.`;
+      } else if (!errObj?.message && rawDetail) {
+        message = `HTTP ${response.status} ${rawDetail} (${path})`;
+      }
       throw new ApiError(message, response.status, errObj?.code || "http_error");
     }
 

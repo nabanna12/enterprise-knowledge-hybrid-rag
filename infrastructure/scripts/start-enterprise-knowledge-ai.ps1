@@ -1,6 +1,7 @@
 param(
     [switch]$NoDesktop,
-    [switch]$Dev
+    [switch]$Dev,
+    [switch]$ForceRestart
 )
 
 $ErrorActionPreference = "Stop"
@@ -98,7 +99,36 @@ if (Test-Path $PidFile) {
     } catch {}
 }
 
-# 5. Start Celery (--pool=solo) and FastAPI Uvicorn if backend port 8000 is not already up
+function Test-BackendHasRequiredRoutes {
+    try {
+        $openapi = Invoke-RestMethod -Uri "http://127.0.0.1:8000/openapi.json" -TimeoutSec 3
+        $paths = $openapi.paths.PSObject.Properties.Name
+        return ($paths -contains "/api/v1/evaluation/datasets") -and ($paths -contains "/api/v1/search/compare")
+    } catch {
+        return $false
+    }
+}
+
+# 5. Restart outdated/stale backend if requested or missing required routes
+$StopScript = Join-Path $PSScriptRoot "stop-enterprise-knowledge-ai.ps1"
+if (Test-LocalPort 8000) {
+    $hasLatestRoutes = Test-BackendHasRequiredRoutes
+    if ($ForceRestart -or (-not $hasLatestRoutes)) {
+        if ($ForceRestart) {
+            Write-Host "[API] -ForceRestart specified; stopping existing backend/worker..."
+        } else {
+            Write-Host "[API] Existing backend on port 8000 is stale (missing evaluation/comparison routes); restarting cleanly..."
+        }
+        & $StopScript
+        for ($i = 0; $i -lt 20; $i++) {
+            if (-not (Test-LocalPort 8000)) { break }
+            Start-Sleep -Milliseconds 300
+        }
+        $pids = @{}
+    }
+}
+
+# 6. Start Celery (--pool=solo) and FastAPI Uvicorn if backend port 8000 is not already up
 if (-not (Test-LocalPort 8000)) {
     Write-Host "[Worker] Starting Windows Celery worker (--pool=solo)..."
     $celeryOut = Join-Path $LogsDir "celery.log"

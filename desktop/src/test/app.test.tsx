@@ -80,6 +80,13 @@ describe("Enterprise Knowledge AI Desktop UI", () => {
         method: "PATCH",
       })
     );
+
+    fetchSpy.mockResolvedValueOnce(mockJsonResponse({ detail: "Not Found" }, 404));
+    await expect(client.listLiveSearchComparisons()).rejects.toMatchObject({
+      name: "ApiError",
+      status: 404,
+      message: expect.stringContaining("/api/v1/search/compare"),
+    } satisfies Partial<ApiError>);
   });
 
   it("submits RAG chat and opens the citation drawer", async () => {
